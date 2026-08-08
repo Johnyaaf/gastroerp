@@ -17,6 +17,11 @@ from gastroerp.domain.permissions import models as permissions_models  # noqa: F
 from gastroerp.domain.users import models as users_models  # noqa: F401
 from gastroerp.domain.auth import models as auth_models  # noqa: F401
 from gastroerp.domain.audit import models as audit_models  # noqa: F401
+from gastroerp.domain.categories import models as categories_models  # noqa: F401
+from gastroerp.domain.tables import models as tables_models  # noqa: F401
+from gastroerp.domain.kitchen_stations import models as kitchen_stations_models  # noqa: F401
+from gastroerp.domain.payment_methods import models as payment_methods_models  # noqa: F401
+from gastroerp.domain.cancellation_reasons import models as cancellation_reasons_models  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:

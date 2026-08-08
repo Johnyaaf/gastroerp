@@ -1,0 +1,142 @@
+"""
+Casos de uso de estaciones de cocina (04_MODULE_01_SPEC.md §D.11).
+
+Nota: §G no lista un endpoint dedicado de desactivación para esta entidad
+(a diferencia de locations/categories/tables), así que el toggle de `activo`
+se hace vía PATCH, no vía una acción separada.
+
+La validación "no desactivar una estación con productos activos asignados"
+(§D.11) queda DEFERIDA por la misma razón que en categorías: el módulo de
+Productos no existe todavía en este incremento.
+"""
+
+import uuid
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from gastroerp.application.auth.context import AuthContext
+from gastroerp.application.kitchen_stations.dto import (
+    CreateKitchenStationInput,
+    UpdateKitchenStationInput,
+)
+from gastroerp.domain.audit.models import AuditLog
+from gastroerp.domain.errors import NotFoundError, ValidationError
+from gastroerp.domain.kitchen_stations.models import KitchenStation
+from gastroerp.domain.locations.models import Location
+
+
+async def _write_audit(
+    session: AsyncSession,
+    actor: AuthContext,
+    *,
+    accion: str,
+    entidad_id: uuid.UUID,
+    valor_anterior: dict | None,
+    valor_nuevo: dict | None,
+    ip: str | None,
+) -> None:
+    session.add(
+        AuditLog(
+            id=uuid.uuid4(),
+            company_id=actor.company_id,
+            usuario_id=actor.user_id,
+            accion=accion,
+            modulo="core.kitchen_stations",
+            entidad="kitchen_station",
+            entidad_id=entidad_id,
+            valor_anterior=valor_anterior,
+            valor_nuevo=valor_nuevo,
+            ip=ip,
+        )
+    )
+
+
+async def _assert_location_in_company(
+    session: AsyncSession, actor: AuthContext, location_id: uuid.UUID
+) -> Location:
+    location = await session.get(Location, location_id)
+    if location is None or location.company_id != actor.company_id:
+        raise NotFoundError("Local no encontrado")
+    return location
+
+
+async def _get_station_or_404(
+    session: AsyncSession, actor: AuthContext, station_id: uuid.UUID
+) -> KitchenStation:
+    station = await session.get(KitchenStation, station_id)
+    if station is None:
+        raise NotFoundError("Estación de cocina no encontrada")
+    await _assert_location_in_company(session, actor, station.location_id)
+    return station
+
+
+async def list_kitchen_stations(
+    session: AsyncSession, actor: AuthContext, location_id: uuid.UUID | None = None
+) -> list[KitchenStation]:
+    stmt = select(KitchenStation).join(
+        Location, Location.id == KitchenStation.location_id
+    ).where(Location.company_id == actor.company_id)
+    if location_id is not None:
+        stmt = stmt.where(KitchenStation.location_id == location_id)
+    return list((await session.execute(stmt)).scalars().all())
+
+
+async def create_kitchen_station(
+    session: AsyncSession,
+    actor: AuthContext,
+    data: CreateKitchenStationInput,
+    ip: str | None = None,
+) -> KitchenStation:
+    await _assert_location_in_company(session, actor, data.location_id)
+    if not data.nombre.strip():
+        raise ValidationError("El nombre es obligatorio")
+
+    station = KitchenStation(
+        id=uuid.uuid4(), location_id=data.location_id, nombre=data.nombre, activo=True
+    )
+    session.add(station)
+    await session.flush()
+
+    await _write_audit(
+        session,
+        actor,
+        accion="kitchen_station.create",
+        entidad_id=station.id,
+        valor_anterior=None,
+        valor_nuevo={"nombre": station.nombre},
+        ip=ip,
+    )
+    await session.commit()
+    return station
+
+
+async def update_kitchen_station(
+    session: AsyncSession,
+    actor: AuthContext,
+    station_id: uuid.UUID,
+    data: UpdateKitchenStationInput,
+    ip: str | None = None,
+) -> KitchenStation:
+    station = await _get_station_or_404(session, actor, station_id)
+    valor_anterior = {"nombre": station.nombre, "activo": station.activo}
+
+    if data.nombre is not None:
+        if not data.nombre.strip():
+            raise ValidationError("El nombre es obligatorio")
+        station.nombre = data.nombre
+    if data.activo is not None:
+        station.activo = data.activo
+
+    valor_nuevo = {"nombre": station.nombre, "activo": station.activo}
+    await _write_audit(
+        session,
+        actor,
+        accion="kitchen_station.update",
+        entidad_id=station.id,
+        valor_anterior=valor_anterior,
+        valor_nuevo=valor_nuevo,
+        ip=ip,
+    )
+    await session.commit()
+    return station

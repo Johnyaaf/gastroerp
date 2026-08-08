@@ -23,6 +23,8 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from gastroerp.domain.cancellation_reasons.catalog import CANCELLATION_REASONS_CATALOG
+from gastroerp.domain.cancellation_reasons.models import CancellationReason
 from gastroerp.domain.permissions.catalog import (
     PERMISSIONS_CATALOG,
     ROLE_PERMISSION_PRESETS,
@@ -30,6 +32,17 @@ from gastroerp.domain.permissions.catalog import (
 )
 from gastroerp.domain.permissions.models import Permission, RolePermission
 from gastroerp.domain.roles.models import Role
+
+
+async def seed_cancellation_reasons(session: AsyncSession) -> None:
+    for reason in CANCELLATION_REASONS_CATALOG:
+        stmt = (
+            pg_insert(CancellationReason)
+            .values(id=uuid.uuid4(), codigo=reason.codigo, nombre=reason.nombre)
+            .on_conflict_do_nothing(index_elements=["codigo"])
+        )
+        await session.execute(stmt)
+    await session.flush()
 
 
 async def seed_permissions_catalog(session: AsyncSession) -> None:

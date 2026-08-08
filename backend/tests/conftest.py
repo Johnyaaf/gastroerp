@@ -26,14 +26,30 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from gastroerp.core.config import get_settings
 from gastroerp.domain.companies.models import Company
+from gastroerp.domain.companies.validators import compute_check_digit
 from gastroerp.domain.locations.models import Location
 from gastroerp.domain.roles.models import Role
 from gastroerp.domain.users.models import User, UserLocation
-from gastroerp.infrastructure.db.seed import seed_company_roles_and_permissions
+from gastroerp.infrastructure.db.seed import (
+    seed_cancellation_reasons,
+    seed_company_roles_and_permissions,
+)
 from gastroerp.infrastructure.db.session import get_db_session
 from gastroerp.infrastructure.security.password import hash_password
 from gastroerp.infrastructure.security.tokens import AccessTokenClaims, create_access_token
 from gastroerp.main import gastroerp
+
+
+_rut_counter = 0
+
+
+def make_valid_rut() -> str:
+    """Genera un RUT chileno con dígito verificador módulo 11 real,
+    distinto en cada llamada (para no chocar con la constraint UNIQUE)."""
+    global _rut_counter
+    _rut_counter += 1
+    number = 10_000_000 + _rut_counter
+    return f"{number}-{compute_check_digit(number)}"
 
 
 def _test_database_url(base_url: str) -> str:
@@ -75,13 +91,17 @@ async def make_company(session: AsyncSession, *, razon_social: str = "Restaurant
     company = Company(
         id=uuid.uuid4(),
         razon_social=razon_social,
-        rut=f"{uuid.uuid4().int % 100000000}-{uuid.uuid4().hex[0].upper()}",
+        rut=make_valid_rut(),
         plan="lite",
         activo=True,
     )
     session.add(company)
     await session.flush()
     return company
+
+
+async def seed_global_catalogs(session: AsyncSession) -> None:
+    await seed_cancellation_reasons(session)
 
 
 async def make_location(session: AsyncSession, company: Company, *, nombre: str = "Local Centro") -> Location:

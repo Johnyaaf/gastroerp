@@ -11,7 +11,19 @@ instancia de FastAPI se llama con el nombre del proyecto, no "app".
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from gastroerp.api.v1 import auth, health, roles, users
+from gastroerp.api.v1 import (
+    auth,
+    cancellation_reasons,
+    categories,
+    companies,
+    health,
+    kitchen_stations,
+    locations,
+    payment_methods,
+    roles,
+    tables,
+    users,
+)
 from gastroerp.core.config import get_settings
 from gastroerp.core.error_handlers import register_error_handlers
 
@@ -41,3 +53,10 @@ gastroerp.include_router(health.router, prefix="/api/v1", tags=["health"])
 gastroerp.include_router(auth.router, prefix="/api/v1")
 gastroerp.include_router(users.router, prefix="/api/v1")
 gastroerp.include_router(roles.router, prefix="/api/v1")
+gastroerp.include_router(companies.router, prefix="/api/v1")
+gastroerp.include_router(locations.router, prefix="/api/v1")
+gastroerp.include_router(categories.router, prefix="/api/v1")
+gastroerp.include_router(tables.router, prefix="/api/v1")
+gastroerp.include_router(kitchen_stations.router, prefix="/api/v1")
+gastroerp.include_router(payment_methods.router, prefix="/api/v1")
+gastroerp.include_router(cancellation_reasons.router, prefix="/api/v1")

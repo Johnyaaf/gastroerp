@@ -6,12 +6,16 @@ sin al menos un local activo. Esa regla NO se implementa como constraint de
 base de datos (no es expresable de forma simple), se valida en
 application/locations — se deja anotado aquí para que quien lea el modelo
 no asuma que la integridad está garantizada solo por el esquema.
+
+`UniqueConstraint(company_id, nombre)` sí es constraint de base de datos
+(agregada en el Incremento 2 junto con el CRUD de locales, 04_MODULE_01_SPEC.md
+§F.1 "nombre obligatorio y único por empresa").
 """
 
 import uuid
 from datetime import datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, func
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.dialects.postgresql import UUID
 
@@ -20,6 +24,9 @@ from gastroerp.infrastructure.db.session import Base
 
 class Location(Base):
     __tablename__ = "locations"
+    __table_args__ = (
+        UniqueConstraint("company_id", "nombre", name="uq_locations_company_nombre"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
