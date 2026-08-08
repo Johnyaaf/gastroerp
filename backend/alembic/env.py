@@ -22,6 +22,8 @@ from gastroerp.domain.tables import models as tables_models  # noqa: F401
 from gastroerp.domain.kitchen_stations import models as kitchen_stations_models  # noqa: F401
 from gastroerp.domain.payment_methods import models as payment_methods_models  # noqa: F401
 from gastroerp.domain.cancellation_reasons import models as cancellation_reasons_models  # noqa: F401
+from gastroerp.domain.products import models as products_models  # noqa: F401
+from gastroerp.domain.modifier_groups import models as modifier_groups_models  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:

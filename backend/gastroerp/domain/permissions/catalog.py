@@ -7,9 +7,7 @@ se hardcodean permisos sueltos en los endpoints).
 - Incremento 1: auth, usuarios, roles/permisos.
 - Incremento 2: empresa, locales, categorías, mesas, estaciones de cocina,
   medios de pago, terminales.
-
-No se agregan permisos para entidades que todavía no se implementan
-(productos, variantes, modificadores — quedan para un incremento posterior).
+- Incremento 3: productos, variantes, grupos de modificadores, modificadores.
 """
 
 from dataclasses import dataclass
@@ -67,6 +65,23 @@ PERMISSIONS_CATALOG: tuple[PermissionDef, ...] = (
         "core.payment_methods",
         "Crear, editar y desactivar terminales de cobro",
     ),
+    # --- Incremento 3: productos, variantes, modificadores --------------
+    PermissionDef(
+        "products.view", "core.products", "Ver productos, variantes y sus modificadores"
+    ),
+    PermissionDef(
+        "products.manage",
+        "core.products",
+        "Crear, editar, activar/desactivar productos, variantes y sus modificadores asociados",
+    ),
+    PermissionDef(
+        "modifier_groups.view", "core.modifier_groups", "Ver grupos de modificadores"
+    ),
+    PermissionDef(
+        "modifier_groups.manage",
+        "core.modifier_groups",
+        "Crear, editar y desactivar grupos de modificadores y sus modificadores",
+    ),
 )
 
 PERMISSION_CODES: frozenset[str] = frozenset(p.code for p in PERMISSIONS_CATALOG)
@@ -94,6 +109,8 @@ _OPERATIONAL_VIEW_PERMISSIONS = (
     "kitchen_stations.view",
     "payment_methods.view",
     "pos_terminals.view",
+    "products.view",
+    "modifier_groups.view",
 )
 
 _OPERATIONAL_MANAGE_PERMISSIONS = (
@@ -107,6 +124,10 @@ _OPERATIONAL_MANAGE_PERMISSIONS = (
     "payment_methods.manage",
     "pos_terminals.view",
     "pos_terminals.manage",
+    "products.view",
+    "products.manage",
+    "modifier_groups.view",
+    "modifier_groups.manage",
 )
 
 # Preset por rol (04_MODULE_01_SPEC.md §I).

@@ -194,3 +194,71 @@ async def test_empresa_a_no_puede_ver_categoria_de_empresa_b(
         f"/api/v1/categories/{category_b_id}", headers=auth_header_for(admin_a)
     )
     assert response.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_no_desactiva_categoria_con_productos_activos(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Completa la deuda técnica diferida en el Incremento 2 (§D.6)."""
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+
+    category_response = await client.post(
+        "/api/v1/categories", json={"nombre": "Bebidas"}, headers=auth_header_for(admin)
+    )
+    category_id = category_response.json()["id"]
+
+    await client.post(
+        "/api/v1/products",
+        json={
+            "nombre": "Bebida",
+            "sku": "BEB-CAT-001",
+            "category_id": category_id,
+            "precio_venta": "1500",
+            "requiere_preparacion": False,
+        },
+        headers=auth_header_for(admin),
+    )
+
+    response = await client.post(
+        f"/api/v1/categories/{category_id}/deactivate", headers=auth_header_for(admin)
+    )
+    assert response.status_code == 422
+    assert "productos activos" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_desactiva_categoria_si_el_producto_ya_esta_inactivo(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+
+    category_response = await client.post(
+        "/api/v1/categories", json={"nombre": "Bebidas"}, headers=auth_header_for(admin)
+    )
+    category_id = category_response.json()["id"]
+
+    product_response = await client.post(
+        "/api/v1/products",
+        json={
+            "nombre": "Bebida",
+            "sku": "BEB-CAT-002",
+            "category_id": category_id,
+            "precio_venta": "1500",
+            "requiere_preparacion": False,
+        },
+        headers=auth_header_for(admin),
+    )
+    product_id = product_response.json()["id"]
+    await client.post(f"/api/v1/products/{product_id}/deactivate", headers=auth_header_for(admin))
+
+    response = await client.post(
+        f"/api/v1/categories/{category_id}/deactivate", headers=auth_header_for(admin)
+    )
+    assert response.status_code == 200

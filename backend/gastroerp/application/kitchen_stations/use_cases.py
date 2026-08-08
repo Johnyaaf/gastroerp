@@ -6,13 +6,13 @@ Nota: §G no lista un endpoint dedicado de desactivación para esta entidad
 se hace vía PATCH, no vía una acción separada.
 
 La validación "no desactivar una estación con productos activos asignados"
-(§D.11) queda DEFERIDA por la misma razón que en categorías: el módulo de
-Productos no existe todavía en este incremento.
+(§D.11) quedó diferida en el Incremento 2 (Productos no existía todavía) y
+se completa aquí en el Incremento 3.
 """
 
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from gastroerp.application.auth.context import AuthContext
@@ -24,6 +24,7 @@ from gastroerp.domain.audit.models import AuditLog
 from gastroerp.domain.errors import NotFoundError, ValidationError
 from gastroerp.domain.kitchen_stations.models import KitchenStation
 from gastroerp.domain.locations.models import Location
+from gastroerp.domain.products.models import Product
 
 
 async def _write_audit(
@@ -126,6 +127,16 @@ async def update_kitchen_station(
             raise ValidationError("El nombre es obligatorio")
         station.nombre = data.nombre
     if data.activo is not None:
+        if data.activo is False and station.activo is True:
+            active_products_stmt = select(func.count()).select_from(Product).where(
+                Product.kitchen_station_id == station.id, Product.activo.is_(True)
+            )
+            active_products = (await session.execute(active_products_stmt)).scalar_one()
+            if active_products > 0:
+                raise ValidationError(
+                    "Esta estación tiene productos activos asignados, reubíquelos antes "
+                    "de desactivarla"
+                )
         station.activo = data.activo
 
     valor_nuevo = {"nombre": station.nombre, "activo": station.activo}

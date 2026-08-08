@@ -25,8 +25,10 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from gastroerp.core.config import get_settings
+from gastroerp.domain.categories.models import Category
 from gastroerp.domain.companies.models import Company
 from gastroerp.domain.companies.validators import compute_check_digit
+from gastroerp.domain.kitchen_stations.models import KitchenStation
 from gastroerp.domain.locations.models import Location
 from gastroerp.domain.roles.models import Role
 from gastroerp.domain.users.models import User, UserLocation
@@ -109,6 +111,24 @@ async def make_location(session: AsyncSession, company: Company, *, nombre: str 
     session.add(location)
     await session.flush()
     return location
+
+
+async def make_category(
+    session: AsyncSession, company: Company, *, nombre: str = "Categoría Test"
+) -> Category:
+    category = Category(id=uuid.uuid4(), company_id=company.id, nombre=nombre)
+    session.add(category)
+    await session.flush()
+    return category
+
+
+async def make_kitchen_station(
+    session: AsyncSession, location: Location, *, nombre: str = "Cocina"
+) -> KitchenStation:
+    station = KitchenStation(id=uuid.uuid4(), location_id=location.id, nombre=nombre)
+    session.add(station)
+    await session.flush()
+    return station
 
 
 async def seed_company(session: AsyncSession, company: Company) -> dict[str, Role]:

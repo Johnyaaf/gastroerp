@@ -6,10 +6,9 @@ Reglas de negocio:
   indirecto (no expresable como CHECK de PostgreSQL).
 - Desactivar una categoría con subcategorías activas se BLOQUEA, sin
   cascada (decisión CERRADA, 04_MODULE_01_SPEC.md §M.3).
-- La verificación de "productos activos asociados" (§D.6) queda DEFERIDA:
-  el módulo de Productos todavía no existe en este incremento. Se
-  documenta como deuda técnica en la entrega — cuando se construya
-  Productos, esta validación debe agregarse aquí.
+- Desactivar una categoría con productos activos asociados también se
+  BLOQUEA (§D.6). Esta verificación quedó diferida en el Incremento 2
+  (Productos no existía todavía) y se completa aquí en el Incremento 3.
 """
 
 import uuid
@@ -22,6 +21,7 @@ from gastroerp.application.categories.dto import CreateCategoryInput, UpdateCate
 from gastroerp.domain.audit.models import AuditLog
 from gastroerp.domain.categories.models import Category
 from gastroerp.domain.errors import NotFoundError, ValidationError
+from gastroerp.domain.products.models import Product
 
 
 async def _write_audit(
@@ -179,6 +179,18 @@ async def deactivate_category(
     if active_children > 0:
         raise ValidationError(
             "Esta categoría tiene subcategorías activas, reubíquelas o desactívelas antes"
+        )
+
+    # Completa la verificación que quedó diferida en el Incremento 2 (ahora
+    # que products existe, 04_MODULE_01_SPEC.md §D.6 exige bloquear la
+    # desactivación si hay productos activos asociados).
+    active_products_stmt = select(func.count()).select_from(Product).where(
+        Product.category_id == category.id, Product.activo.is_(True)
+    )
+    active_products = (await session.execute(active_products_stmt)).scalar_one()
+    if active_products > 0:
+        raise ValidationError(
+            "Esta categoría tiene productos activos, reubíquelos antes de desactivarla"
         )
 
     category.activo = False

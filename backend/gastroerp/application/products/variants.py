@@ -1,0 +1,188 @@
+"""
+Casos de uso de variantes de producto (04_MODULE_01_SPEC.md §D.8).
+
+`Eliminar variante` es DELETE físico en este incremento porque la regla
+condicional de la spec ("solo si no tiene ventas históricas asociadas") es
+siempre verdadera todavía: el módulo de Pedidos/`order_items` no existe. Debe
+cambiarse a soft-delete + verificación de historial cuando exista ese módulo
+(deuda técnica anotada en la entrega).
+
+D.8 no trae una línea "Auditoría:" explícita como el resto de las pantallas,
+pero se audita igual por consistencia con la regla general de
+01_PRODUCT_REQUIREMENTS.md §6 ("acciones sensibles siempre quedan auditadas") —
+crear/editar/eliminar una variante afecta precio y catálogo de venta.
+"""
+
+import uuid
+from decimal import Decimal
+
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from gastroerp.application.auth.context import AuthContext
+from gastroerp.application.products.dto import (
+    CreateProductVariantInput,
+    UpdateProductVariantInput,
+)
+from gastroerp.application.products.shared import (
+    assert_kitchen_station_in_company,
+    get_product_or_404,
+    write_product_audit,
+)
+from gastroerp.domain.errors import NotFoundError, ValidationError
+from gastroerp.domain.products.models import ProductVariant
+
+
+async def _assert_unique_variant_name(
+    session: AsyncSession, product_id: uuid.UUID, nombre: str, exclude_id: uuid.UUID | None
+) -> None:
+    stmt = select(ProductVariant).where(
+        ProductVariant.product_id == product_id, ProductVariant.nombre == nombre
+    )
+    if exclude_id is not None:
+        stmt = stmt.where(ProductVariant.id != exclude_id)
+    existing = (await session.execute(stmt)).scalar_one_or_none()
+    if existing is not None:
+        raise ValidationError("Ya existe una variante con ese nombre en este producto")
+
+
+async def _get_variant_or_404(
+    session: AsyncSession, actor: AuthContext, product_id: uuid.UUID, variant_id: uuid.UUID
+) -> ProductVariant:
+    await get_product_or_404(session, actor, product_id)
+    variant = await session.get(ProductVariant, variant_id)
+    if variant is None or variant.product_id != product_id:
+        raise NotFoundError("Variante no encontrada")
+    return variant
+
+
+def _snapshot(variant: ProductVariant) -> dict:
+    return {
+        "nombre": variant.nombre,
+        "precio_venta_override": str(variant.precio_venta_override)
+        if variant.precio_venta_override is not None
+        else None,
+        "sku": variant.sku,
+    }
+
+
+async def list_variants(
+    session: AsyncSession, actor: AuthContext, product_id: uuid.UUID
+) -> list[ProductVariant]:
+    await get_product_or_404(session, actor, product_id)
+    stmt = select(ProductVariant).where(ProductVariant.product_id == product_id)
+    return list((await session.execute(stmt)).scalars().all())
+
+
+async def create_variant(
+    session: AsyncSession,
+    actor: AuthContext,
+    product_id: uuid.UUID,
+    data: CreateProductVariantInput,
+    ip: str | None = None,
+) -> ProductVariant:
+    await get_product_or_404(session, actor, product_id)
+
+    if not data.nombre.strip():
+        raise ValidationError("El nombre de la variante es obligatorio")
+    await _assert_unique_variant_name(session, product_id, data.nombre, exclude_id=None)
+
+    if data.precio_venta_override is not None and data.precio_venta_override <= Decimal("0"):
+        raise ValidationError("El precio debe ser mayor a 0")
+
+    if data.kitchen_station_id is not None:
+        await assert_kitchen_station_in_company(session, actor, data.kitchen_station_id)
+
+    variant = ProductVariant(
+        id=uuid.uuid4(),
+        product_id=product_id,
+        nombre=data.nombre,
+        precio_venta_override=data.precio_venta_override,
+        sku=data.sku,
+        kitchen_station_id=data.kitchen_station_id,
+        activo=True,
+    )
+    session.add(variant)
+    await session.flush()
+
+    await write_product_audit(
+        session,
+        actor,
+        accion="product_variant.create",
+        entidad="product_variant",
+        entidad_id=variant.id,
+        valor_anterior=None,
+        valor_nuevo=_snapshot(variant),
+        ip=ip,
+    )
+    await session.commit()
+    return variant
+
+
+async def update_variant(
+    session: AsyncSession,
+    actor: AuthContext,
+    product_id: uuid.UUID,
+    variant_id: uuid.UUID,
+    data: UpdateProductVariantInput,
+    ip: str | None = None,
+) -> ProductVariant:
+    variant = await _get_variant_or_404(session, actor, product_id, variant_id)
+    valor_anterior = _snapshot(variant)
+
+    if data.nombre is not None:
+        if not data.nombre.strip():
+            raise ValidationError("El nombre de la variante es obligatorio")
+        await _assert_unique_variant_name(session, product_id, data.nombre, exclude_id=variant.id)
+        variant.nombre = data.nombre
+
+    if data.precio_venta_override_provided:
+        if data.precio_venta_override is not None and data.precio_venta_override <= Decimal("0"):
+            raise ValidationError("El precio debe ser mayor a 0")
+        variant.precio_venta_override = data.precio_venta_override
+
+    if data.sku is not None:
+        variant.sku = data.sku
+
+    if data.kitchen_station_id_provided:
+        if data.kitchen_station_id is not None:
+            await assert_kitchen_station_in_company(session, actor, data.kitchen_station_id)
+        variant.kitchen_station_id = data.kitchen_station_id
+
+    await write_product_audit(
+        session,
+        actor,
+        accion="product_variant.update",
+        entidad="product_variant",
+        entidad_id=variant.id,
+        valor_anterior=valor_anterior,
+        valor_nuevo=_snapshot(variant),
+        ip=ip,
+    )
+    await session.commit()
+    return variant
+
+
+async def delete_variant(
+    session: AsyncSession,
+    actor: AuthContext,
+    product_id: uuid.UUID,
+    variant_id: uuid.UUID,
+    ip: str | None = None,
+) -> None:
+    variant = await _get_variant_or_404(session, actor, product_id, variant_id)
+    valor_anterior = _snapshot(variant)
+
+    await session.execute(delete(ProductVariant).where(ProductVariant.id == variant.id))
+
+    await write_product_audit(
+        session,
+        actor,
+        accion="product_variant.delete",
+        entidad="product_variant",
+        entidad_id=variant_id,
+        valor_anterior=valor_anterior,
+        valor_nuevo=None,
+        ip=ip,
+    )
+    await session.commit()
