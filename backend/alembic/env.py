@@ -12,6 +12,11 @@ from gastroerp.infrastructure.db.session import Base
 # construye cada módulo (empezando por CORE).
 from gastroerp.domain.companies import models as companies_models  # noqa: F401
 from gastroerp.domain.locations import models as locations_models  # noqa: F401
+from gastroerp.domain.roles import models as roles_models  # noqa: F401
+from gastroerp.domain.permissions import models as permissions_models  # noqa: F401
+from gastroerp.domain.users import models as users_models  # noqa: F401
+from gastroerp.domain.auth import models as auth_models  # noqa: F401
+from gastroerp.domain.audit import models as audit_models  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:

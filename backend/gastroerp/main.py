@@ -9,8 +9,11 @@ instancia de FastAPI se llama con el nombre del proyecto, no "app".
 """
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
-from gastroerp.api.v1 import health
+from gastroerp.api.v1 import auth, health, roles, users
+from gastroerp.core.config import get_settings
+from gastroerp.core.error_handlers import register_error_handlers
 
 gastroerp = FastAPI(
     title="GastroERP API",
@@ -18,4 +21,23 @@ gastroerp = FastAPI(
     description="ERP/POS gastronómico — Módulo 01: Core / Configuración y Maestros",
 )
 
+settings = get_settings()
+
+# CORS por whitelist configurable (CORS_ALLOWED_ORIGINS), nunca "*". Si no se
+# configura ningún origen, no se agrega el middleware: el navegador bloquea
+# todo por defecto, que es el estado seguro.
+if settings.cors_allowed_origins_list:
+    gastroerp.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_allowed_origins_list,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+register_error_handlers(gastroerp)
+
 gastroerp.include_router(health.router, prefix="/api/v1", tags=["health"])
+gastroerp.include_router(auth.router, prefix="/api/v1")
+gastroerp.include_router(users.router, prefix="/api/v1")
+gastroerp.include_router(roles.router, prefix="/api/v1")

@@ -1,0 +1,143 @@
+"""
+Infraestructura de tests de integración con base de datos PostgreSQL real
+(02_ARCHITECTURE.md §4: "tests de integración de API con base de datos de
+test real, no mock"). Usa `gastroerp_test`, una base de datos separada de la
+de desarrollo (`gastroerp`).
+
+El esquema de `gastroerp_test` se crea una sola vez corriendo las migraciones
+de Alembic contra ella (ver README de tests / entrega del incremento) — no se
+crea dinámicamente en cada corrida de pytest, para no acoplar el ciclo de vida
+del event loop de pytest-asyncio con la creación del esquema.
+
+Cada test corre dentro de una transacción real que se revierte al finalizar
+(patrón SAVEPOINT de SQLAlchemy vía `join_transaction_mode="create_savepoint"`),
+lo que permite que los casos de uso llamen `session.commit()` normalmente sin
+que eso afecte el aislamiento entre tests.
+"""
+
+import re
+import uuid
+from collections.abc import AsyncGenerator
+
+import pytest
+import pytest_asyncio
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
+
+from gastroerp.core.config import get_settings
+from gastroerp.domain.companies.models import Company
+from gastroerp.domain.locations.models import Location
+from gastroerp.domain.roles.models import Role
+from gastroerp.domain.users.models import User, UserLocation
+from gastroerp.infrastructure.db.seed import seed_company_roles_and_permissions
+from gastroerp.infrastructure.db.session import get_db_session
+from gastroerp.infrastructure.security.password import hash_password
+from gastroerp.infrastructure.security.tokens import AccessTokenClaims, create_access_token
+from gastroerp.main import gastroerp
+
+
+def _test_database_url(base_url: str) -> str:
+    return re.sub(r"/[^/]+$", "/gastroerp_test", base_url)
+
+
+@pytest_asyncio.fixture
+async def db_session() -> AsyncGenerator[AsyncSession, None]:
+    url = _test_database_url(get_settings().database_url)
+    engine = create_async_engine(url)
+    async with engine.connect() as connection:
+        await connection.begin()
+        async with AsyncSession(
+            bind=connection, join_transaction_mode="create_savepoint", expire_on_commit=False
+        ) as session:
+            yield session
+        await connection.rollback()
+    await engine.dispose()
+
+
+@pytest_asyncio.fixture
+async def client(db_session: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
+    async def _override_get_db_session() -> AsyncGenerator[AsyncSession, None]:
+        yield db_session
+
+    gastroerp.dependency_overrides[get_db_session] = _override_get_db_session
+    transport = ASGITransport(app=gastroerp)
+    async with AsyncClient(transport=transport, base_url="http://test") as ac:
+        yield ac
+    gastroerp.dependency_overrides.clear()
+
+
+# --------------------------------------------------------------------------
+# Factories
+# --------------------------------------------------------------------------
+
+
+async def make_company(session: AsyncSession, *, razon_social: str = "Restaurante Test") -> Company:
+    company = Company(
+        id=uuid.uuid4(),
+        razon_social=razon_social,
+        rut=f"{uuid.uuid4().int % 100000000}-{uuid.uuid4().hex[0].upper()}",
+        plan="lite",
+        activo=True,
+    )
+    session.add(company)
+    await session.flush()
+    return company
+
+
+async def make_location(session: AsyncSession, company: Company, *, nombre: str = "Local Centro") -> Location:
+    location = Location(id=uuid.uuid4(), company_id=company.id, nombre=nombre)
+    session.add(location)
+    await session.flush()
+    return location
+
+
+async def seed_company(session: AsyncSession, company: Company) -> dict[str, Role]:
+    await seed_company_roles_and_permissions(session, company.id)
+    from sqlalchemy import select
+
+    rows = (
+        await session.execute(select(Role).where(Role.company_id == company.id))
+    ).scalars().all()
+    return {r.code: r for r in rows}
+
+
+async def make_user(
+    session: AsyncSession,
+    company: Company,
+    role: Role,
+    locations: list[Location],
+    *,
+    email: str | None = None,
+    password: str = "clave-segura-123",
+    nombre: str = "Usuario Test",
+    activo: bool = True,
+) -> tuple[User, str]:
+    user = User(
+        id=uuid.uuid4(),
+        company_id=company.id,
+        role_id=role.id,
+        email=email or f"{uuid.uuid4().hex[:10]}@test.com",
+        password_hash=hash_password(password),
+        nombre=nombre,
+        activo=activo,
+    )
+    session.add(user)
+    await session.flush()
+    for location in locations:
+        session.add(UserLocation(id=uuid.uuid4(), user_id=user.id, location_id=location.id))
+    await session.flush()
+    return user, password
+
+
+def auth_header_for(user: User) -> dict[str, str]:
+    token = create_access_token(
+        AccessTokenClaims(
+            sub=user.id, email=user.email, company_id=user.company_id, role_id=user.role_id
+        )
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"

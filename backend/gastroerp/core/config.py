@@ -25,6 +25,16 @@ class Settings(BaseSettings):
     # Entorno
     environment: str = "development"
 
+    # CORS: whitelist explícita por variable de entorno, nunca "*" en
+    # producción (autorización Incremento 1). Vacía por defecto — sin
+    # orígenes hardcodeados; se completa según quién vaya a consumir la API
+    # (ej. la futura PWA) en cada entorno.
+    cors_allowed_origins: str = ""
+
+    @property
+    def cors_allowed_origins_list(self) -> list[str]:
+        return [origin.strip() for origin in self.cors_allowed_origins.split(",") if origin.strip()]
+
 
 @lru_cache
 def get_settings() -> Settings:
