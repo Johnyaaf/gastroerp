@@ -46,9 +46,10 @@ class UserResponse(BaseModel):
     email: str
     nombre: str
     activo: bool
+    location_ids: list[uuid.UUID]
 
     @classmethod
-    def from_model(cls, user: User) -> "UserResponse":
+    def from_model(cls, user: User, location_ids: list[uuid.UUID]) -> "UserResponse":
         return cls(
             id=user.id,
             company_id=user.company_id,
@@ -56,6 +57,7 @@ class UserResponse(BaseModel):
             email=user.email,
             nombre=user.nombre,
             activo=user.activo,
+            location_ids=location_ids,
         )
 
 
@@ -72,7 +74,10 @@ async def list_users(
     users, total = await use_cases.list_users(
         session, auth, limit=pagination.limit, offset=pagination.offset
     )
-    return Page(items=[UserResponse.from_model(u) for u in users], total=total)
+    location_map = await use_cases.get_location_ids_for_users(session, [u.id for u in users])
+    return Page(
+        items=[UserResponse.from_model(u, location_map[u.id]) for u in users], total=total
+    )
 
 
 @router.get("/{user_id}", response_model=UserResponse)
@@ -82,7 +87,8 @@ async def get_user(
     session: AsyncSession = Depends(get_db_session),
 ) -> UserResponse:
     user = await use_cases.get_user(session, auth, user_id)
-    return UserResponse.from_model(user)
+    location_map = await use_cases.get_location_ids_for_users(session, [user.id])
+    return UserResponse.from_model(user, location_map[user.id])
 
 
 @router.post("", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
@@ -100,7 +106,7 @@ async def create_user(
         location_ids=payload.location_ids,
     )
     user = await use_cases.create_user(session, auth, data, ip=_client_ip(request))
-    return UserResponse.from_model(user)
+    return UserResponse.from_model(user, payload.location_ids)
 
 
 @router.patch("/{user_id}", response_model=UserResponse)
@@ -115,7 +121,12 @@ async def update_user(
         nombre=payload.nombre, role_id=payload.role_id, location_ids=payload.location_ids
     )
     user = await use_cases.update_user(session, auth, user_id, data, ip=_client_ip(request))
-    return UserResponse.from_model(user)
+    if payload.location_ids is not None:
+        location_ids = payload.location_ids
+    else:
+        location_map = await use_cases.get_location_ids_for_users(session, [user.id])
+        location_ids = location_map[user.id]
+    return UserResponse.from_model(user, location_ids)
 
 
 @router.post("/{user_id}/deactivate", response_model=UserResponse)
@@ -126,7 +137,8 @@ async def deactivate_user(
     session: AsyncSession = Depends(get_db_session),
 ) -> UserResponse:
     user = await use_cases.deactivate_user(session, auth, user_id, ip=_client_ip(request))
-    return UserResponse.from_model(user)
+    location_map = await use_cases.get_location_ids_for_users(session, [user.id])
+    return UserResponse.from_model(user, location_map[user.id])
 
 
 @router.post("/{user_id}/activate", response_model=UserResponse)
@@ -137,7 +149,8 @@ async def activate_user(
     session: AsyncSession = Depends(get_db_session),
 ) -> UserResponse:
     user = await use_cases.activate_user(session, auth, user_id, ip=_client_ip(request))
-    return UserResponse.from_model(user)
+    location_map = await use_cases.get_location_ids_for_users(session, [user.id])
+    return UserResponse.from_model(user, location_map[user.id])
 
 
 @router.post("/{user_id}/reset-password", status_code=status.HTTP_204_NO_CONTENT)

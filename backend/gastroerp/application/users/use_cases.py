@@ -103,6 +103,25 @@ async def _get_user_location_ids(session: AsyncSession, user_id: uuid.UUID) -> s
     return set((await session.execute(stmt)).scalars().all())
 
 
+async def get_location_ids_for_users(
+    session: AsyncSession, user_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, list[uuid.UUID]]:
+    """Mapa user_id -> location_ids en una sola query, para exponer los
+    locales autorizados en UserResponse (list y detail) sin N+1. Necesario
+    para que el frontend pueda precargar el multi-select de "locales
+    autorizados" al editar un usuario — antes de esto, `location_ids` solo
+    se podía escribir, nunca leer de vuelta."""
+    result: dict[uuid.UUID, list[uuid.UUID]] = {uid: [] for uid in user_ids}
+    if not user_ids:
+        return result
+    stmt = select(UserLocation.user_id, UserLocation.location_id).where(
+        UserLocation.user_id.in_(user_ids)
+    )
+    for user_id, location_id in (await session.execute(stmt)).all():
+        result[user_id].append(location_id)
+    return result
+
+
 async def create_user(
     session: AsyncSession, actor: AuthContext, data: CreateUserInput, ip: str | None = None
 ) -> User:
