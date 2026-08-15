@@ -238,6 +238,24 @@ async def deactivate_user(
     return user
 
 
+async def activate_user(
+    session: AsyncSession, actor: AuthContext, user_id: uuid.UUID, ip: str | None = None
+) -> User:
+    user = await get_user(session, actor, user_id)
+    user.activo = True
+    await _write_audit(
+        session,
+        actor,
+        accion="user.activate",
+        entidad_id=user.id,
+        valor_anterior={"activo": False},
+        valor_nuevo={"activo": True},
+        ip=ip,
+    )
+    await session.commit()
+    return user
+
+
 async def reset_password(
     session: AsyncSession,
     actor: AuthContext,

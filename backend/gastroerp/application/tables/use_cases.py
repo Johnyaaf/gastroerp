@@ -174,3 +174,21 @@ async def deactivate_table(
     )
     await session.commit()
     return table
+
+
+async def activate_table(
+    session: AsyncSession, actor: AuthContext, table_id: uuid.UUID, ip: str | None = None
+) -> Table:
+    table = await _get_table_or_404(session, actor, table_id)
+    table.activo = True
+    await _write_audit(
+        session,
+        actor,
+        accion="table.activate",
+        entidad_id=table.id,
+        valor_anterior={"activo": False},
+        valor_nuevo={"activo": True},
+        ip=ip,
+    )
+    await session.commit()
+    return table

@@ -205,3 +205,21 @@ async def deactivate_category(
     )
     await session.commit()
     return category
+
+
+async def activate_category(
+    session: AsyncSession, actor: AuthContext, category_id: uuid.UUID, ip: str | None = None
+) -> Category:
+    category = await _get_category_or_404(session, actor, category_id)
+    category.activo = True
+    await _write_audit(
+        session,
+        actor,
+        accion="category.activate",
+        entidad_id=category.id,
+        valor_anterior={"activo": False},
+        valor_nuevo={"activo": True},
+        ip=ip,
+    )
+    await session.commit()
+    return category

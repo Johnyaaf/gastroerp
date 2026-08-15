@@ -119,3 +119,14 @@ async def deactivate_location(
 ) -> LocationResponse:
     location = await use_cases.deactivate_location(session, auth, location_id, ip=_client_ip(request))
     return LocationResponse.from_model(location)
+
+
+@router.post("/{location_id}/activate", response_model=LocationResponse)
+async def activate_location(
+    location_id: uuid.UUID,
+    request: Request,
+    auth: AuthContext = Depends(require_permission("locations.manage")),
+    session: AsyncSession = Depends(get_db_session),
+) -> LocationResponse:
+    location = await use_cases.activate_location(session, auth, location_id, ip=_client_ip(request))
+    return LocationResponse.from_model(location)

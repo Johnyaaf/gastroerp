@@ -111,3 +111,14 @@ async def deactivate_category(
 ) -> CategoryResponse:
     category = await use_cases.deactivate_category(session, auth, category_id, ip=_client_ip(request))
     return CategoryResponse.from_model(category)
+
+
+@router.post("/{category_id}/activate", response_model=CategoryResponse)
+async def activate_category(
+    category_id: uuid.UUID,
+    request: Request,
+    auth: AuthContext = Depends(require_permission("categories.manage")),
+    session: AsyncSession = Depends(get_db_session),
+) -> CategoryResponse:
+    category = await use_cases.activate_category(session, auth, category_id, ip=_client_ip(request))
+    return CategoryResponse.from_model(category)

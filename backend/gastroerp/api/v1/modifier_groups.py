@@ -176,6 +176,17 @@ async def deactivate_modifier_group(
     return ModifierGroupResponse.from_model(group)
 
 
+@router.post("/{group_id}/activate", response_model=ModifierGroupResponse)
+async def activate_modifier_group(
+    group_id: uuid.UUID,
+    request: Request,
+    auth: AuthContext = Depends(require_permission("modifier_groups.manage")),
+    session: AsyncSession = Depends(get_db_session),
+) -> ModifierGroupResponse:
+    group = await use_cases.activate_modifier_group(session, auth, group_id, ip=_client_ip(request))
+    return ModifierGroupResponse.from_model(group)
+
+
 # --------------------------------------------------------------------------
 # Modifiers (dentro de un grupo)
 # --------------------------------------------------------------------------
@@ -234,6 +245,20 @@ async def deactivate_modifier(
     session: AsyncSession = Depends(get_db_session),
 ) -> ModifierResponse:
     modifier = await use_cases.deactivate_modifier(
+        session, auth, group_id, modifier_id, ip=_client_ip(request)
+    )
+    return ModifierResponse.from_model(modifier)
+
+
+@router.post("/{group_id}/modifiers/{modifier_id}/activate", response_model=ModifierResponse)
+async def activate_modifier(
+    group_id: uuid.UUID,
+    modifier_id: uuid.UUID,
+    request: Request,
+    auth: AuthContext = Depends(require_permission("modifier_groups.manage")),
+    session: AsyncSession = Depends(get_db_session),
+) -> ModifierResponse:
+    modifier = await use_cases.activate_modifier(
         session, auth, group_id, modifier_id, ip=_client_ip(request)
     )
     return ModifierResponse.from_model(modifier)

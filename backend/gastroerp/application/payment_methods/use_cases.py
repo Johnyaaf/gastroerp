@@ -164,6 +164,25 @@ async def deactivate_payment_method(
     return pm
 
 
+async def activate_payment_method(
+    session: AsyncSession, actor: AuthContext, payment_method_id: uuid.UUID, ip: str | None = None
+) -> PaymentMethod:
+    pm = await _get_payment_method_or_404(session, actor, payment_method_id)
+    pm.activo = True
+    await _write_audit(
+        session,
+        actor,
+        accion="payment_method.activate",
+        entidad="payment_method",
+        entidad_id=pm.id,
+        valor_anterior={"activo": False},
+        valor_nuevo={"activo": True},
+        ip=ip,
+    )
+    await session.commit()
+    return pm
+
+
 # --------------------------------------------------------------------------
 # POS terminals
 # --------------------------------------------------------------------------
@@ -278,6 +297,25 @@ async def deactivate_pos_terminal(
         entidad_id=terminal.id,
         valor_anterior={"activo": True},
         valor_nuevo={"activo": False},
+        ip=ip,
+    )
+    await session.commit()
+    return terminal
+
+
+async def activate_pos_terminal(
+    session: AsyncSession, actor: AuthContext, terminal_id: uuid.UUID, ip: str | None = None
+) -> PosTerminal:
+    terminal = await _get_terminal_or_404(session, actor, terminal_id)
+    terminal.activo = True
+    await _write_audit(
+        session,
+        actor,
+        accion="pos_terminal.activate",
+        entidad="pos_terminal",
+        entidad_id=terminal.id,
+        valor_anterior={"activo": False},
+        valor_nuevo={"activo": True},
         ip=ip,
     )
     await session.commit()

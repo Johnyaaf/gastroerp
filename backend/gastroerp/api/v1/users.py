@@ -125,6 +125,17 @@ async def deactivate_user(
     return UserResponse.from_model(user)
 
 
+@router.post("/{user_id}/activate", response_model=UserResponse)
+async def activate_user(
+    user_id: uuid.UUID,
+    request: Request,
+    auth: AuthContext = Depends(require_permission("users.deactivate")),
+    session: AsyncSession = Depends(get_db_session),
+) -> UserResponse:
+    user = await use_cases.activate_user(session, auth, user_id, ip=_client_ip(request))
+    return UserResponse.from_model(user)
+
+
 @router.post("/{user_id}/reset-password", status_code=status.HTTP_204_NO_CONTENT)
 async def reset_password(
     user_id: uuid.UUID,

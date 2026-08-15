@@ -175,3 +175,21 @@ async def deactivate_location(
     )
     await session.commit()
     return location
+
+
+async def activate_location(
+    session: AsyncSession, actor: AuthContext, location_id: uuid.UUID, ip: str | None = None
+) -> Location:
+    location = await get_location(session, actor, location_id)
+    location.activo = True
+    await _write_audit(
+        session,
+        actor,
+        accion="location.activate",
+        entidad_id=location.id,
+        valor_anterior={"activo": False},
+        valor_nuevo={"activo": True},
+        ip=ip,
+    )
+    await session.commit()
+    return location

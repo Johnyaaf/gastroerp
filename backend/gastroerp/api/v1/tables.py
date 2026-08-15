@@ -137,3 +137,14 @@ async def deactivate_table(
 ) -> TableResponse:
     table = await use_cases.deactivate_table(session, auth, table_id, ip=_client_ip(request))
     return TableResponse.from_model(table)
+
+
+@router.post("/{table_id}/activate", response_model=TableResponse)
+async def activate_table(
+    table_id: uuid.UUID,
+    request: Request,
+    auth: AuthContext = Depends(require_permission("tables.manage")),
+    session: AsyncSession = Depends(get_db_session),
+) -> TableResponse:
+    table = await use_cases.activate_table(session, auth, table_id, ip=_client_ip(request))
+    return TableResponse.from_model(table)

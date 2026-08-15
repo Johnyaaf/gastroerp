@@ -134,6 +134,19 @@ async def deactivate_payment_method(
     return PaymentMethodResponse.from_model(pm)
 
 
+@router.post("/payment-methods/{payment_method_id}/activate", response_model=PaymentMethodResponse)
+async def activate_payment_method(
+    payment_method_id: uuid.UUID,
+    request: Request,
+    auth: AuthContext = Depends(require_permission("payment_methods.manage")),
+    session: AsyncSession = Depends(get_db_session),
+) -> PaymentMethodResponse:
+    pm = await use_cases.activate_payment_method(
+        session, auth, payment_method_id, ip=_client_ip(request)
+    )
+    return PaymentMethodResponse.from_model(pm)
+
+
 # --------------------------------------------------------------------------
 # POS terminals
 # --------------------------------------------------------------------------
@@ -191,6 +204,19 @@ async def deactivate_pos_terminal(
     session: AsyncSession = Depends(get_db_session),
 ) -> PosTerminalResponse:
     terminal = await use_cases.deactivate_pos_terminal(
+        session, auth, terminal_id, ip=_client_ip(request)
+    )
+    return PosTerminalResponse.from_model(terminal)
+
+
+@router.post("/pos-terminals/{terminal_id}/activate", response_model=PosTerminalResponse)
+async def activate_pos_terminal(
+    terminal_id: uuid.UUID,
+    request: Request,
+    auth: AuthContext = Depends(require_permission("pos_terminals.manage")),
+    session: AsyncSession = Depends(get_db_session),
+) -> PosTerminalResponse:
+    terminal = await use_cases.activate_pos_terminal(
         session, auth, terminal_id, ip=_client_ip(request)
     )
     return PosTerminalResponse.from_model(terminal)

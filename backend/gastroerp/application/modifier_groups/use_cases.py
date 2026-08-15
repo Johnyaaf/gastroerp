@@ -197,6 +197,25 @@ async def deactivate_modifier_group(
     return group
 
 
+async def activate_modifier_group(
+    session: AsyncSession, actor: AuthContext, group_id: uuid.UUID, ip: str | None = None
+) -> ModifierGroup:
+    group = await _get_group_or_404(session, actor, group_id)
+    group.activo = True
+    await _write_audit(
+        session,
+        actor,
+        accion="modifier_group.activate",
+        entidad="modifier_group",
+        entidad_id=group.id,
+        valor_anterior={"activo": False},
+        valor_nuevo={"activo": True},
+        ip=ip,
+    )
+    await session.commit()
+    return group
+
+
 # --------------------------------------------------------------------------
 # Modifiers (dentro de un grupo)
 # --------------------------------------------------------------------------
@@ -318,6 +337,29 @@ async def deactivate_modifier(
         entidad_id=modifier.id,
         valor_anterior={"activo": True},
         valor_nuevo={"activo": False},
+        ip=ip,
+    )
+    await session.commit()
+    return modifier
+
+
+async def activate_modifier(
+    session: AsyncSession,
+    actor: AuthContext,
+    group_id: uuid.UUID,
+    modifier_id: uuid.UUID,
+    ip: str | None = None,
+) -> Modifier:
+    modifier = await _get_modifier_or_404(session, actor, group_id, modifier_id)
+    modifier.activo = True
+    await _write_audit(
+        session,
+        actor,
+        accion="modifier.activate",
+        entidad="modifier",
+        entidad_id=modifier.id,
+        valor_anterior={"activo": False},
+        valor_nuevo={"activo": True},
         ip=ip,
     )
     await session.commit()
