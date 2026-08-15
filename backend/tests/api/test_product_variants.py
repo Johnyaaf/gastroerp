@@ -145,7 +145,8 @@ async def test_eliminar_variante(client: AsyncClient, db_session: AsyncSession) 
     list_response = await client.get(
         f"/api/v1/products/{product['id']}/variants", headers=auth_header_for(admin)
     )
-    assert list_response.json() == []
+    assert list_response.json()["items"] == []
+    assert list_response.json()["total"] == 0
 
 
 @pytest.mark.asyncio

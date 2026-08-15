@@ -7,7 +7,7 @@ nadie pueda auto-bloquearse el acceso quitándose permisos a sí mismo).
 
 import uuid
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from gastroerp.application.auth.context import AuthContext
@@ -52,10 +52,16 @@ async def _get_role_or_404(session: AsyncSession, actor: AuthContext, role_id: u
     return role
 
 
-async def list_roles(session: AsyncSession, actor: AuthContext) -> list[Role]:
-    stmt = select(Role).where(Role.company_id == actor.company_id)
+async def list_roles(
+    session: AsyncSession, actor: AuthContext, *, limit: int, offset: int
+) -> tuple[list[Role], int]:
+    base_filter = Role.company_id == actor.company_id
+    total = (
+        await session.execute(select(func.count()).select_from(Role).where(base_filter))
+    ).scalar_one()
+    stmt = select(Role).where(base_filter).order_by(Role.nombre).limit(limit).offset(offset)
     result = await session.execute(stmt)
-    return list(result.scalars().all())
+    return list(result.scalars().all()), total
 
 
 async def get_role_permissions(

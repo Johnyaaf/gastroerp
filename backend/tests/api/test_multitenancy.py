@@ -141,5 +141,5 @@ async def test_empresa_a_no_ve_usuarios_de_empresa_b_en_el_listado(
     response = await client.get("/api/v1/users", headers=auth_header_for(admin_a))
 
     assert response.status_code == 200
-    ids = {u["id"] for u in response.json()}
+    ids = {u["id"] for u in response.json()["items"]}
     assert str(user_b.id) not in ids

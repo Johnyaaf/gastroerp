@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from gastroerp.api.v1.pagination import Page, PaginationParams, pagination_params
 from gastroerp.application.auth.context import AuthContext
 from gastroerp.application.payment_methods import use_cases
 from gastroerp.application.payment_methods.dto import (
@@ -85,13 +86,16 @@ def _client_ip(request: Request) -> str | None:
 # --------------------------------------------------------------------------
 
 
-@router.get("/payment-methods", response_model=list[PaymentMethodResponse])
+@router.get("/payment-methods", response_model=Page[PaymentMethodResponse])
 async def list_payment_methods(
     auth: AuthContext = Depends(require_permission("payment_methods.view")),
+    pagination: PaginationParams = Depends(pagination_params),
     session: AsyncSession = Depends(get_db_session),
-) -> list[PaymentMethodResponse]:
-    methods = await use_cases.list_payment_methods(session, auth)
-    return [PaymentMethodResponse.from_model(m) for m in methods]
+) -> Page[PaymentMethodResponse]:
+    methods, total = await use_cases.list_payment_methods(
+        session, auth, limit=pagination.limit, offset=pagination.offset
+    )
+    return Page(items=[PaymentMethodResponse.from_model(m) for m in methods], total=total)
 
 
 @router.post("/payment-methods", response_model=PaymentMethodResponse, status_code=status.HTTP_201_CREATED)
@@ -152,14 +156,17 @@ async def activate_payment_method(
 # --------------------------------------------------------------------------
 
 
-@router.get("/pos-terminals", response_model=list[PosTerminalResponse])
+@router.get("/pos-terminals", response_model=Page[PosTerminalResponse])
 async def list_pos_terminals(
     location_id: uuid.UUID | None = Query(default=None),
     auth: AuthContext = Depends(require_permission("pos_terminals.view")),
+    pagination: PaginationParams = Depends(pagination_params),
     session: AsyncSession = Depends(get_db_session),
-) -> list[PosTerminalResponse]:
-    terminals = await use_cases.list_pos_terminals(session, auth, location_id=location_id)
-    return [PosTerminalResponse.from_model(t) for t in terminals]
+) -> Page[PosTerminalResponse]:
+    terminals, total = await use_cases.list_pos_terminals(
+        session, auth, location_id=location_id, limit=pagination.limit, offset=pagination.offset
+    )
+    return Page(items=[PosTerminalResponse.from_model(t) for t in terminals], total=total)
 
 
 @router.post("/pos-terminals", response_model=PosTerminalResponse, status_code=status.HTTP_201_CREATED)

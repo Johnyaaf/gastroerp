@@ -12,7 +12,7 @@ Reglas:
 import uuid
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from gastroerp.application.auth.context import AuthContext
@@ -60,12 +60,22 @@ def _snapshot(product: Product) -> dict:
 
 
 async def list_products(
-    session: AsyncSession, actor: AuthContext, category_id: uuid.UUID | None = None
-) -> list[Product]:
-    stmt = select(Product).where(Product.company_id == actor.company_id)
+    session: AsyncSession,
+    actor: AuthContext,
+    category_id: uuid.UUID | None = None,
+    *,
+    limit: int,
+    offset: int,
+) -> tuple[list[Product], int]:
+    filters = [Product.company_id == actor.company_id]
     if category_id is not None:
-        stmt = stmt.where(Product.category_id == category_id)
-    return list((await session.execute(stmt)).scalars().all())
+        filters.append(Product.category_id == category_id)
+
+    total = (
+        await session.execute(select(func.count()).select_from(Product).where(*filters))
+    ).scalar_one()
+    stmt = select(Product).where(*filters).order_by(Product.nombre).limit(limit).offset(offset)
+    return list((await session.execute(stmt)).scalars().all()), total
 
 
 async def get_product(session: AsyncSession, actor: AuthContext, product_id: uuid.UUID) -> Product:

@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
 
@@ -19,17 +19,77 @@ interface DrawerProps {
   footer?: ReactNode
 }
 
+const FOCUSABLE_SELECTOR =
+  'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+
+/**
+ * Drawer lateral con focus-trap real (05_FRONTEND_MODULE_01_SPEC.md §11: "foco
+ * atrapado dentro de modales/drawers", ambos) — mismo comportamiento que
+ * `Modal`: al abrir, mueve el foco dentro del panel; Tab/Shift+Tab quedan
+ * atrapados entre el primer y el último elemento enfocable; al cerrar, el
+ * foco vuelve exactamente a donde estaba antes de abrir el drawer. Aplica
+ * incluso sin `title` (caso del menú de navegación mobile), ya que sigue
+ * siendo un panel superpuesto que debe atrapar el foco.
+ */
 export function Drawer({ open, onClose, children, side = 'left', title, footer }: DrawerProps) {
+  const panelRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+
+    const panelEl = panelRef.current
+    const previouslyFocused = document.activeElement as HTMLElement | null
+
+    const getFocusable = (): HTMLElement[] =>
+      panelEl ? Array.from(panelEl.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)) : []
+
+    const initialFocusTarget = getFocusable()[0] ?? panelEl
+    initialFocusTarget?.focus()
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        onClose()
+        return
+      }
+      if (event.key !== 'Tab') return
+
+      const focusable = getFocusable()
+      if (focusable.length === 0) {
+        event.preventDefault()
+        return
+      }
+
+      const first = focusable[0]
+      const last = focusable[focusable.length - 1]
+
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault()
+        last?.focus()
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault()
+        first?.focus()
+      }
+    }
+
+    document.addEventListener('keydown', handleKeyDown)
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown)
+      previouslyFocused?.focus()
+    }
+  }, [open, onClose])
+
   if (!open) return null
 
   return createPortal(
     <div className="fixed inset-0 z-40 flex">
       <div className="fixed inset-0 bg-gray-900/40" aria-hidden="true" onClick={onClose} />
       <div
+        ref={panelRef}
         role={title ? 'dialog' : undefined}
         aria-modal={title ? true : undefined}
         aria-label={title}
-        className={`relative z-10 flex h-full w-64 flex-col bg-white shadow-xl sm:w-80 ${
+        tabIndex={-1}
+        className={`relative z-10 flex h-full w-64 flex-col bg-white shadow-xl outline-none sm:w-80 ${
           side === 'left' ? '' : 'ml-auto'
         }`}
       >

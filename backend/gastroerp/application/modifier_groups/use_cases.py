@@ -12,7 +12,7 @@ creación como en edición parcial):
 import uuid
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from gastroerp.application.auth.context import AuthContext
@@ -90,9 +90,21 @@ async def _get_group_or_404(
     return group
 
 
-async def list_modifier_groups(session: AsyncSession, actor: AuthContext) -> list[ModifierGroup]:
-    stmt = select(ModifierGroup).where(ModifierGroup.company_id == actor.company_id)
-    return list((await session.execute(stmt)).scalars().all())
+async def list_modifier_groups(
+    session: AsyncSession, actor: AuthContext, *, limit: int, offset: int
+) -> tuple[list[ModifierGroup], int]:
+    base_filter = ModifierGroup.company_id == actor.company_id
+    total = (
+        await session.execute(select(func.count()).select_from(ModifierGroup).where(base_filter))
+    ).scalar_one()
+    stmt = (
+        select(ModifierGroup)
+        .where(base_filter)
+        .order_by(ModifierGroup.nombre)
+        .limit(limit)
+        .offset(offset)
+    )
+    return list((await session.execute(stmt)).scalars().all()), total
 
 
 async def get_modifier_group(

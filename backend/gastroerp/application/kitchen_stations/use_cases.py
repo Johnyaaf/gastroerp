@@ -73,14 +73,34 @@ async def _get_station_or_404(
 
 
 async def list_kitchen_stations(
-    session: AsyncSession, actor: AuthContext, location_id: uuid.UUID | None = None
-) -> list[KitchenStation]:
-    stmt = select(KitchenStation).join(
-        Location, Location.id == KitchenStation.location_id
-    ).where(Location.company_id == actor.company_id)
+    session: AsyncSession,
+    actor: AuthContext,
+    location_id: uuid.UUID | None = None,
+    *,
+    limit: int,
+    offset: int,
+) -> tuple[list[KitchenStation], int]:
+    filters = [Location.company_id == actor.company_id]
     if location_id is not None:
-        stmt = stmt.where(KitchenStation.location_id == location_id)
-    return list((await session.execute(stmt)).scalars().all())
+        filters.append(KitchenStation.location_id == location_id)
+
+    count_stmt = (
+        select(func.count())
+        .select_from(KitchenStation)
+        .join(Location, Location.id == KitchenStation.location_id)
+        .where(*filters)
+    )
+    total = (await session.execute(count_stmt)).scalar_one()
+
+    stmt = (
+        select(KitchenStation)
+        .join(Location, Location.id == KitchenStation.location_id)
+        .where(*filters)
+        .order_by(KitchenStation.nombre)
+        .limit(limit)
+        .offset(offset)
+    )
+    return list((await session.execute(stmt)).scalars().all()), total
 
 
 async def create_kitchen_station(

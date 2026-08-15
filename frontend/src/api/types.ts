@@ -4,6 +4,15 @@
  * devuelve.
  */
 
+/**
+ * Sobre de paginación server-side devuelto por todo endpoint de listado
+ * (05_FRONTEND_MODULE_01_SPEC.md §10: limit/offset, no opcional).
+ */
+export interface Page<T> {
+  items: T[]
+  total: number
+}
+
 export interface TokenResponse {
   access_token: string;
   refresh_token: string;

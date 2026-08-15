@@ -88,9 +88,17 @@ async def _assert_parent_valid(
         current_id = ancestor.parent_id if ancestor is not None else None
 
 
-async def list_categories(session: AsyncSession, actor: AuthContext) -> list[Category]:
-    stmt = select(Category).where(Category.company_id == actor.company_id)
-    return list((await session.execute(stmt)).scalars().all())
+async def list_categories(
+    session: AsyncSession, actor: AuthContext, *, limit: int, offset: int
+) -> tuple[list[Category], int]:
+    base_filter = Category.company_id == actor.company_id
+    total = (
+        await session.execute(select(func.count()).select_from(Category).where(base_filter))
+    ).scalar_one()
+    stmt = (
+        select(Category).where(base_filter).order_by(Category.nombre).limit(limit).offset(offset)
+    )
+    return list((await session.execute(stmt)).scalars().all()), total
 
 
 async def get_category(session: AsyncSession, actor: AuthContext, category_id: uuid.UUID) -> Category:

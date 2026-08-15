@@ -118,42 +118,42 @@ export function DashboardPage() {
           <ul className="divide-y divide-gray-100">
             <ChecklistRow
               label="Locales"
-              count={locations.data?.length ?? null}
+              count={locations.data?.total ?? null}
               loading={locations.loading}
               error={locations.error}
               hint="Sucursales o puntos de atención de la empresa."
             />
             <ChecklistRow
               label="Usuarios"
-              count={users.data?.length ?? null}
+              count={users.data?.total ?? null}
               loading={users.loading}
               error={users.error}
               hint="Personas con acceso al sistema y sus roles."
             />
             <ChecklistRow
               label="Categorías"
-              count={categories.data?.length ?? null}
+              count={categories.data?.total ?? null}
               loading={categories.loading}
               error={categories.error}
               hint="Organización del catálogo de productos."
             />
             <ChecklistRow
               label="Productos"
-              count={products.data?.length ?? null}
+              count={products.data?.total ?? null}
               loading={products.loading}
               error={products.error}
               hint="Catálogo de venta del local."
             />
             <ChecklistRow
               label="Estaciones de cocina"
-              count={kitchenStations.data?.length ?? null}
+              count={kitchenStations.data?.total ?? null}
               loading={kitchenStations.loading}
               error={kitchenStations.error}
               hint="Puntos de preparación (cocina, barra, despacho…)."
             />
             <ChecklistRow
               label="Medios de pago"
-              count={paymentMethods.data?.length ?? null}
+              count={paymentMethods.data?.total ?? null}
               loading={paymentMethods.loading}
               error={paymentMethods.error}
               hint="Formas de cobro habilitadas para el local."

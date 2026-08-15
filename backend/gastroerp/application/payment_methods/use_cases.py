@@ -66,9 +66,21 @@ async def _get_payment_method_or_404(
     return pm
 
 
-async def list_payment_methods(session: AsyncSession, actor: AuthContext) -> list[PaymentMethod]:
-    stmt = select(PaymentMethod).where(PaymentMethod.company_id == actor.company_id)
-    return list((await session.execute(stmt)).scalars().all())
+async def list_payment_methods(
+    session: AsyncSession, actor: AuthContext, *, limit: int, offset: int
+) -> tuple[list[PaymentMethod], int]:
+    base_filter = PaymentMethod.company_id == actor.company_id
+    total = (
+        await session.execute(select(func.count()).select_from(PaymentMethod).where(base_filter))
+    ).scalar_one()
+    stmt = (
+        select(PaymentMethod)
+        .where(base_filter)
+        .order_by(PaymentMethod.nombre)
+        .limit(limit)
+        .offset(offset)
+    )
+    return list((await session.execute(stmt)).scalars().all()), total
 
 
 async def create_payment_method(
@@ -208,14 +220,34 @@ async def _get_terminal_or_404(
 
 
 async def list_pos_terminals(
-    session: AsyncSession, actor: AuthContext, location_id: uuid.UUID | None = None
-) -> list[PosTerminal]:
-    stmt = select(PosTerminal).join(Location, Location.id == PosTerminal.location_id).where(
-        Location.company_id == actor.company_id
-    )
+    session: AsyncSession,
+    actor: AuthContext,
+    location_id: uuid.UUID | None = None,
+    *,
+    limit: int,
+    offset: int,
+) -> tuple[list[PosTerminal], int]:
+    filters = [Location.company_id == actor.company_id]
     if location_id is not None:
-        stmt = stmt.where(PosTerminal.location_id == location_id)
-    return list((await session.execute(stmt)).scalars().all())
+        filters.append(PosTerminal.location_id == location_id)
+
+    count_stmt = (
+        select(func.count())
+        .select_from(PosTerminal)
+        .join(Location, Location.id == PosTerminal.location_id)
+        .where(*filters)
+    )
+    total = (await session.execute(count_stmt)).scalar_one()
+
+    stmt = (
+        select(PosTerminal)
+        .join(Location, Location.id == PosTerminal.location_id)
+        .where(*filters)
+        .order_by(PosTerminal.nombre)
+        .limit(limit)
+        .offset(offset)
+    )
+    return list((await session.execute(stmt)).scalars().all()), total
 
 
 async def create_pos_terminal(

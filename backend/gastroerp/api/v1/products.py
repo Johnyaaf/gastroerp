@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from gastroerp.api.v1.pagination import Page, PaginationParams, pagination_params
 from gastroerp.application.auth.context import AuthContext
 from gastroerp.application.products import product_modifiers, use_cases, variants
 from gastroerp.application.products.dto import (
@@ -141,14 +142,17 @@ def _client_ip(request: Request) -> str | None:
 # --------------------------------------------------------------------------
 
 
-@router.get("", response_model=list[ProductResponse])
+@router.get("", response_model=Page[ProductResponse])
 async def list_products(
     category_id: uuid.UUID | None = Query(default=None),
     auth: AuthContext = Depends(require_permission("products.view")),
+    pagination: PaginationParams = Depends(pagination_params),
     session: AsyncSession = Depends(get_db_session),
-) -> list[ProductResponse]:
-    products = await use_cases.list_products(session, auth, category_id=category_id)
-    return [ProductResponse.from_model(p) for p in products]
+) -> Page[ProductResponse]:
+    products, total = await use_cases.list_products(
+        session, auth, category_id=category_id, limit=pagination.limit, offset=pagination.offset
+    )
+    return Page(items=[ProductResponse.from_model(p) for p in products], total=total)
 
 
 @router.get("/{product_id}", response_model=ProductResponse)
@@ -241,14 +245,17 @@ async def toggle_availability(
 # --------------------------------------------------------------------------
 
 
-@router.get("/{product_id}/variants", response_model=list[ProductVariantResponse])
+@router.get("/{product_id}/variants", response_model=Page[ProductVariantResponse])
 async def list_variants(
     product_id: uuid.UUID,
     auth: AuthContext = Depends(require_permission("products.view")),
+    pagination: PaginationParams = Depends(pagination_params),
     session: AsyncSession = Depends(get_db_session),
-) -> list[ProductVariantResponse]:
-    result = await variants.list_variants(session, auth, product_id)
-    return [ProductVariantResponse.from_model(v) for v in result]
+) -> Page[ProductVariantResponse]:
+    result, total = await variants.list_variants(
+        session, auth, product_id, limit=pagination.limit, offset=pagination.offset
+    )
+    return Page(items=[ProductVariantResponse.from_model(v) for v in result], total=total)
 
 
 @router.post(

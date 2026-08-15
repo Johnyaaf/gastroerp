@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from gastroerp.api.v1.pagination import Page, PaginationParams, pagination_params
 from gastroerp.application.auth.context import AuthContext
 from gastroerp.application.kitchen_stations import use_cases
 from gastroerp.application.kitchen_stations.dto import (
@@ -46,14 +47,17 @@ def _client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
 
 
-@router.get("", response_model=list[KitchenStationResponse])
+@router.get("", response_model=Page[KitchenStationResponse])
 async def list_kitchen_stations(
     location_id: uuid.UUID | None = Query(default=None),
     auth: AuthContext = Depends(require_permission("kitchen_stations.view")),
+    pagination: PaginationParams = Depends(pagination_params),
     session: AsyncSession = Depends(get_db_session),
-) -> list[KitchenStationResponse]:
-    stations = await use_cases.list_kitchen_stations(session, auth, location_id=location_id)
-    return [KitchenStationResponse.from_model(s) for s in stations]
+) -> Page[KitchenStationResponse]:
+    stations, total = await use_cases.list_kitchen_stations(
+        session, auth, location_id=location_id, limit=pagination.limit, offset=pagination.offset
+    )
+    return Page(items=[KitchenStationResponse.from_model(s) for s in stations], total=total)
 
 
 @router.post("", response_model=KitchenStationResponse, status_code=201)

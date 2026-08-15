@@ -2,7 +2,7 @@
 
 import uuid
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from gastroerp.application.auth.context import AuthContext
@@ -57,14 +57,34 @@ async def _get_table_or_404(session: AsyncSession, actor: AuthContext, table_id:
 
 
 async def list_tables(
-    session: AsyncSession, actor: AuthContext, location_id: uuid.UUID | None = None
-) -> list[Table]:
-    stmt = select(Table).join(Location, Location.id == Table.location_id).where(
-        Location.company_id == actor.company_id
-    )
+    session: AsyncSession,
+    actor: AuthContext,
+    location_id: uuid.UUID | None = None,
+    *,
+    limit: int,
+    offset: int,
+) -> tuple[list[Table], int]:
+    filters = [Location.company_id == actor.company_id]
     if location_id is not None:
-        stmt = stmt.where(Table.location_id == location_id)
-    return list((await session.execute(stmt)).scalars().all())
+        filters.append(Table.location_id == location_id)
+
+    count_stmt = (
+        select(func.count())
+        .select_from(Table)
+        .join(Location, Location.id == Table.location_id)
+        .where(*filters)
+    )
+    total = (await session.execute(count_stmt)).scalar_one()
+
+    stmt = (
+        select(Table)
+        .join(Location, Location.id == Table.location_id)
+        .where(*filters)
+        .order_by(Table.numero)
+        .limit(limit)
+        .offset(offset)
+    )
+    return list((await session.execute(stmt)).scalars().all()), total
 
 
 async def get_table(session: AsyncSession, actor: AuthContext, table_id: uuid.UUID) -> Table:

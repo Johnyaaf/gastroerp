@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from gastroerp.api.v1.pagination import Page, PaginationParams, pagination_params
 from gastroerp.application.auth.context import AuthContext
 from gastroerp.application.roles import use_cases
 from gastroerp.core.security import require_permission
@@ -40,13 +41,16 @@ def _client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
 
 
-@router.get("", response_model=list[RoleResponse])
+@router.get("", response_model=Page[RoleResponse])
 async def list_roles(
     auth: AuthContext = Depends(require_permission("roles.view")),
+    pagination: PaginationParams = Depends(pagination_params),
     session: AsyncSession = Depends(get_db_session),
-) -> list[RoleResponse]:
-    roles = await use_cases.list_roles(session, auth)
-    return [RoleResponse.from_model(r) for r in roles]
+) -> Page[RoleResponse]:
+    roles, total = await use_cases.list_roles(
+        session, auth, limit=pagination.limit, offset=pagination.offset
+    )
+    return Page(items=[RoleResponse.from_model(r) for r in roles], total=total)
 
 
 @router.get("/{role_id}/permissions", response_model=RolePermissionsResponse)

@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from gastroerp.api.v1.pagination import Page, PaginationParams, pagination_params
 from gastroerp.application.auth.context import AuthContext
 from gastroerp.application.modifier_groups import use_cases
 from gastroerp.application.modifier_groups.dto import (
@@ -107,13 +108,16 @@ def _client_ip(request: Request) -> str | None:
 # --------------------------------------------------------------------------
 
 
-@router.get("", response_model=list[ModifierGroupResponse])
+@router.get("", response_model=Page[ModifierGroupResponse])
 async def list_modifier_groups(
     auth: AuthContext = Depends(require_permission("modifier_groups.view")),
+    pagination: PaginationParams = Depends(pagination_params),
     session: AsyncSession = Depends(get_db_session),
-) -> list[ModifierGroupResponse]:
-    groups = await use_cases.list_modifier_groups(session, auth)
-    return [ModifierGroupResponse.from_model(g) for g in groups]
+) -> Page[ModifierGroupResponse]:
+    groups, total = await use_cases.list_modifier_groups(
+        session, auth, limit=pagination.limit, offset=pagination.offset
+    )
+    return Page(items=[ModifierGroupResponse.from_model(g) for g in groups], total=total)
 
 
 @router.get("/{group_id}", response_model=ModifierGroupResponse)

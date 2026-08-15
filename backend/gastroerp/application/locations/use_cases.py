@@ -52,12 +52,20 @@ def _assert_gerente_scope(actor: AuthContext, location_id: uuid.UUID) -> None:
     raise ForbiddenError("No tiene acceso a este local")
 
 
-async def list_locations(session: AsyncSession, actor: AuthContext) -> list[Location]:
-    stmt = select(Location).where(Location.company_id == actor.company_id)
+async def list_locations(
+    session: AsyncSession, actor: AuthContext, *, limit: int, offset: int
+) -> tuple[list[Location], int]:
+    filters = [Location.company_id == actor.company_id]
     if not actor.is_admin:
-        stmt = stmt.where(Location.id.in_(actor.location_ids))
+        filters.append(Location.id.in_(actor.location_ids))
+
+    total = (
+        await session.execute(select(func.count()).select_from(Location).where(*filters))
+    ).scalar_one()
+
+    stmt = select(Location).where(*filters).order_by(Location.nombre).limit(limit).offset(offset)
     result = await session.execute(stmt)
-    return list(result.scalars().all())
+    return list(result.scalars().all()), total
 
 
 async def get_location(session: AsyncSession, actor: AuthContext, location_id: uuid.UUID) -> Location:

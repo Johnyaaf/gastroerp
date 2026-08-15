@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from gastroerp.api.v1.pagination import Page, PaginationParams, pagination_params
 from gastroerp.application.auth.context import AuthContext
 from gastroerp.application.categories import use_cases
 from gastroerp.application.categories.dto import CreateCategoryInput, UpdateCategoryInput
@@ -52,13 +53,16 @@ def _client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
 
 
-@router.get("", response_model=list[CategoryResponse])
+@router.get("", response_model=Page[CategoryResponse])
 async def list_categories(
     auth: AuthContext = Depends(require_permission("categories.view")),
+    pagination: PaginationParams = Depends(pagination_params),
     session: AsyncSession = Depends(get_db_session),
-) -> list[CategoryResponse]:
-    categories = await use_cases.list_categories(session, auth)
-    return [CategoryResponse.from_model(c) for c in categories]
+) -> Page[CategoryResponse]:
+    categories, total = await use_cases.list_categories(
+        session, auth, limit=pagination.limit, offset=pagination.offset
+    )
+    return Page(items=[CategoryResponse.from_model(c) for c in categories], total=total)
 
 
 @router.get("/{category_id}", response_model=CategoryResponse)

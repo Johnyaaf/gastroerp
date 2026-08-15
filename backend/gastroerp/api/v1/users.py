@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from gastroerp.api.v1.pagination import Page, PaginationParams, pagination_params
 from gastroerp.application.auth.context import AuthContext
 from gastroerp.application.users import use_cases
 from gastroerp.application.users.dto import CreateUserInput, UpdateUserInput
@@ -62,13 +63,16 @@ def _client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
 
 
-@router.get("", response_model=list[UserResponse])
+@router.get("", response_model=Page[UserResponse])
 async def list_users(
     auth: AuthContext = Depends(require_permission("users.view")),
+    pagination: PaginationParams = Depends(pagination_params),
     session: AsyncSession = Depends(get_db_session),
-) -> list[UserResponse]:
-    users = await use_cases.list_users(session, auth)
-    return [UserResponse.from_model(u) for u in users]
+) -> Page[UserResponse]:
+    users, total = await use_cases.list_users(
+        session, auth, limit=pagination.limit, offset=pagination.offset
+    )
+    return Page(items=[UserResponse.from_model(u) for u in users], total=total)
 
 
 @router.get("/{user_id}", response_model=UserResponse)

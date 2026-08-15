@@ -16,7 +16,7 @@ crear/editar/eliminar una variante afecta precio y catálogo de venta.
 import uuid
 from decimal import Decimal
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from gastroerp.application.auth.context import AuthContext
@@ -67,11 +67,21 @@ def _snapshot(variant: ProductVariant) -> dict:
 
 
 async def list_variants(
-    session: AsyncSession, actor: AuthContext, product_id: uuid.UUID
-) -> list[ProductVariant]:
+    session: AsyncSession, actor: AuthContext, product_id: uuid.UUID, *, limit: int, offset: int
+) -> tuple[list[ProductVariant], int]:
     await get_product_or_404(session, actor, product_id)
-    stmt = select(ProductVariant).where(ProductVariant.product_id == product_id)
-    return list((await session.execute(stmt)).scalars().all())
+    base_filter = ProductVariant.product_id == product_id
+    total = (
+        await session.execute(select(func.count()).select_from(ProductVariant).where(base_filter))
+    ).scalar_one()
+    stmt = (
+        select(ProductVariant)
+        .where(base_filter)
+        .order_by(ProductVariant.nombre)
+        .limit(limit)
+        .offset(offset)
+    )
+    return list((await session.execute(stmt)).scalars().all()), total
 
 
 async def create_variant(

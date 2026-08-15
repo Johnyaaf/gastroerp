@@ -14,7 +14,7 @@ frontend, ver autorización Incremento 1):
 
 import uuid
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from gastroerp.application.auth.context import AuthContext
@@ -155,16 +155,28 @@ async def create_user(
     return user
 
 
-async def list_users(session: AsyncSession, actor: AuthContext) -> list[User]:
+async def list_users(
+    session: AsyncSession, actor: AuthContext, *, limit: int, offset: int
+) -> tuple[list[User], int]:
     stmt = select(User).where(User.company_id == actor.company_id)
+    count_stmt = select(func.count(func.distinct(User.id))).select_from(User).where(
+        User.company_id == actor.company_id
+    )
+
     if actor.role_code == "GERENTE":
         stmt = (
             stmt.join(UserLocation, UserLocation.user_id == User.id)
             .where(UserLocation.location_id.in_(actor.location_ids))
             .distinct()
         )
+        count_stmt = count_stmt.join(UserLocation, UserLocation.user_id == User.id).where(
+            UserLocation.location_id.in_(actor.location_ids)
+        )
+
+    total = (await session.execute(count_stmt)).scalar_one()
+    stmt = stmt.order_by(User.nombre).limit(limit).offset(offset)
     result = await session.execute(stmt)
-    return list(result.scalars().all())
+    return list(result.scalars().all()), total
 
 
 async def get_user(session: AsyncSession, actor: AuthContext, user_id: uuid.UUID) -> User:
