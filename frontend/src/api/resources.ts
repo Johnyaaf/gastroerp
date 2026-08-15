@@ -19,6 +19,7 @@ import type {
   Page,
   PaymentMethodResponse,
   ProductResponse,
+  RoleResponse,
   UserResponse,
 } from './types'
 
@@ -79,6 +80,50 @@ export const activateLocation = (id: string): Promise<LocationResponse> =>
 
 export const listUsers = (params?: ListParams): Promise<Page<UserResponse>> =>
   apiRequest(withQuery('/users', params))
+
+export const getUser = (id: string): Promise<UserResponse> => apiRequest(`/users/${id}`)
+
+export interface CreateUserPayload {
+  nombre: string
+  email: string
+  password: string
+  role_id: string
+  location_ids: string[]
+}
+
+export interface UpdateUserPayload {
+  nombre?: string
+  role_id?: string
+  location_ids?: string[]
+}
+
+export const createUser = (payload: CreateUserPayload): Promise<UserResponse> =>
+  apiRequest('/users', { method: 'POST', body: payload })
+
+export const updateUser = (id: string, payload: UpdateUserPayload): Promise<UserResponse> =>
+  apiRequest(`/users/${id}`, { method: 'PATCH', body: payload })
+
+export const deactivateUser = (id: string): Promise<UserResponse> =>
+  apiRequest(`/users/${id}/deactivate`, { method: 'POST' })
+
+export const activateUser = (id: string): Promise<UserResponse> =>
+  apiRequest(`/users/${id}/activate`, { method: 'POST' })
+
+export const resetUserPassword = (id: string, newPassword: string): Promise<void> =>
+  apiRequest(`/users/${id}/reset-password`, { method: 'POST', body: { new_password: newPassword } })
+
+export const listRoles = (params?: ListParams): Promise<Page<RoleResponse>> =>
+  apiRequest(withQuery('/roles', params))
+
+export interface RolePermissions {
+  permissions: string[]
+}
+
+export const getRolePermissions = (roleId: string): Promise<RolePermissions> =>
+  apiRequest(`/roles/${roleId}/permissions`)
+
+export const updateRolePermissions = (roleId: string, permissions: string[]): Promise<RolePermissions> =>
+  apiRequest(`/roles/${roleId}/permissions`, { method: 'PATCH', body: { permissions } })
 
 export const listCategories = (params?: ListParams): Promise<Page<CategoryResponse>> =>
   apiRequest(withQuery('/categories', params))

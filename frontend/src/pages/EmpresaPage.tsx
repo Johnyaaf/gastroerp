@@ -10,6 +10,7 @@ import { Select } from '@/components/ui/Select'
 import { Card, CardBody } from '@/components/ui/Card'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { LoadingState, ErrorState } from '@/components/ui/States'
+import { useApiResource } from '@/hooks/useApiResource'
 
 interface CompanyFormState {
   razon_social: string
@@ -29,47 +30,33 @@ function toFormState(company: CompanyResponse): CompanyFormState {
 
 /**
  * Pantalla Empresa (05_FRONTEND_MODULE_01_SPEC.md §2.3): formulario único,
- * un solo registro, sin lista. No usa `useApiResource` (pensado para lecturas
- * simples de solo mostrar, sin reintento) porque esta pantalla necesita
- * reintento real tras un error y sincronizar el formulario con la respuesta
- * del PATCH — se maneja el fetch localmente en su lugar.
+ * un solo registro, sin lista. Usa `useApiResource` (con `reload()`) para la
+ * carga inicial y su reintento; el formulario se sincroniza con `company`
+ * vía `useEffect` y se actualiza directamente con la respuesta del PATCH al
+ * guardar, sin depender de un refetch.
  */
 export function EmpresaPage() {
   const toast = useToast()
-  const [loadState, setLoadState] = useState<'loading' | 'error' | 'ready'>('loading')
-  const [reloadToken, setReloadToken] = useState(0)
   const [form, setForm] = useState<CompanyFormState | null>(null)
   const [fieldErrors, setFieldErrors] = useState<{ razon_social?: string; rut?: string }>({})
   const [formError, setFormError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const { data: company, loading, error, reload } = useApiResource(getCompany, true)
 
   useEffect(() => {
-    let cancelled = false
-    setLoadState('loading')
-    getCompany()
-      .then((company) => {
-        if (cancelled) return
-        setForm(toFormState(company))
-        setLoadState('ready')
-      })
-      .catch(() => {
-        if (!cancelled) setLoadState('error')
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [reloadToken])
+    if (company) setForm(toFormState(company))
+  }, [company])
 
-  if (loadState === 'loading') {
+  if (loading && !form) {
     return <LoadingState label="Cargando datos de la empresa…" />
   }
 
-  if (loadState === 'error' || !form) {
+  if (error || !form) {
     return (
       <ErrorState
         description="No se pudo cargar la información de la empresa."
         action={
-          <Button variant="secondary" onClick={() => setReloadToken((token) => token + 1)}>
+          <Button variant="secondary" onClick={reload}>
             Reintentar
           </Button>
         }

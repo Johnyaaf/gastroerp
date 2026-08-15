@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import { Modal } from './Modal'
 import { Button } from './Button'
 
@@ -12,6 +13,8 @@ interface ConfirmDialogProps {
   isLoading?: boolean
   onConfirm: () => void
   onCancel: () => void
+  /** Contenido extra entre la descripción y los botones (ej. el campo de nueva contraseña en "Resetear contraseña", §2.5). */
+  children?: ReactNode
 }
 
 /**
@@ -30,6 +33,7 @@ export function ConfirmDialog({
   isLoading = false,
   onConfirm,
   onCancel,
+  children,
 }: ConfirmDialogProps) {
   return (
     <Modal
@@ -53,6 +57,7 @@ export function ConfirmDialog({
       }
     >
       {description && <p className="text-sm text-gray-600">{description}</p>}
+      {children && <div className={description ? 'mt-3' : undefined}>{children}</div>}
     </Modal>
   )
 }

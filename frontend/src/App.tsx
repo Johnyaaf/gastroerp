@@ -8,6 +8,9 @@ import { LoginPage } from '@/pages/LoginPage'
 import { DashboardPage } from '@/pages/DashboardPage'
 import { EmpresaPage } from '@/pages/EmpresaPage'
 import { LocalesPage } from '@/pages/LocalesPage'
+import { UsuariosPage } from '@/pages/UsuariosPage'
+import { UsuarioFormPage } from '@/pages/UsuarioFormPage'
+import { RolesPage } from '@/pages/RolesPage'
 import { ForbiddenPage } from '@/pages/ForbiddenPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
 
@@ -42,6 +45,38 @@ export default function App() {
               element={
                 <PermissionRoute permission="locations.view">
                   <LocalesPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="usuarios"
+              element={
+                <PermissionRoute permission="users.view">
+                  <UsuariosPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="usuarios/nuevo"
+              element={
+                <PermissionRoute permission="users.create">
+                  <UsuarioFormPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="usuarios/:userId/editar"
+              element={
+                <PermissionRoute permission="users.edit">
+                  <UsuarioFormPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="roles"
+              element={
+                <PermissionRoute permission="roles.view">
+                  <RolesPage />
                 </PermissionRoute>
               }
             />

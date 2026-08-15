@@ -77,6 +77,7 @@ export interface UserResponse {
   email: string;
   nombre: string;
   activo: boolean;
+  location_ids: string[];
 }
 
 export interface RoleResponse {

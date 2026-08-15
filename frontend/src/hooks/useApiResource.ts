@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { ApiError } from '@/api/client'
 
 interface ApiResourceState<T> {
@@ -8,13 +8,28 @@ interface ApiResourceState<T> {
   error: 'forbidden' | 'failed' | null
 }
 
+export interface UseApiResourceResult<T> extends ApiResourceState<T> {
+  /** Repite el fetch actual, por ejemplo tras un error de carga. */
+  reload: () => void
+}
+
 /**
- * Hook mínimo de fetching para el Dashboard. No pretende ser una capa de
- * cache general (para eso, en un incremento posterior conviene evaluar
- * TanStack Query) — solo evita repetir el mismo patrón loading/error en
- * cada tarjeta del Dashboard.
+ * Hook mínimo de fetching compartido por toda pantalla que necesite cargar
+ * un único recurso con loading/error/reintento (Dashboard, Empresa, y la
+ * matriz de permisos de Roles). No pretende ser una capa de cache general
+ * (para eso, en un incremento posterior conviene evaluar TanStack Query).
+ *
+ * `deps` es opcional: además de `reload()`, permite refetchear cuando algo
+ * externo al fetcher cambia (ej. Roles y permisos: el mismo hook debe volver
+ * a pedir datos cuando cambia el rol seleccionado, no solo cuando el caller
+ * pide un reintento).
  */
-export function useApiResource<T>(fetcher: () => Promise<T>, enabled: boolean): ApiResourceState<T> {
+export function useApiResource<T>(
+  fetcher: () => Promise<T>,
+  enabled: boolean,
+  deps: unknown[] = [],
+): UseApiResourceResult<T> {
+  const [reloadToken, setReloadToken] = useState(0)
   const [state, setState] = useState<ApiResourceState<T>>({ data: null, loading: enabled, error: null })
 
   useEffect(() => {
@@ -40,7 +55,9 @@ export function useApiResource<T>(fetcher: () => Promise<T>, enabled: boolean): 
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled])
+  }, [enabled, reloadToken, ...deps])
 
-  return state
+  const reload = useCallback(() => setReloadToken((token) => token + 1), [])
+
+  return { ...state, reload }
 }
