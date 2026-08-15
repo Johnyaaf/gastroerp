@@ -1,0 +1,147 @@
+/**
+ * Tipos TypeScript alineados con las respuestas reales del backend
+ * (backend/gastroerp/api/v1/*.py). No se inventan campos que la API no
+ * devuelve.
+ */
+
+export interface TokenResponse {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+}
+
+export interface MeUser {
+  id: string;
+  nombre: string;
+  email: string;
+  activo: boolean;
+}
+
+export interface MeCompany {
+  id: string;
+  razon_social: string;
+}
+
+export interface MeRole {
+  id: string;
+  code: string;
+  nombre: string;
+}
+
+export interface MeLocation {
+  id: string;
+  nombre: string;
+}
+
+export interface MeResponse {
+  user: MeUser;
+  company: MeCompany;
+  role: MeRole;
+  locations: MeLocation[];
+  is_admin: boolean;
+  permissions: string[];
+}
+
+export interface CompanyResponse {
+  id: string;
+  razon_social: string;
+  rut: string;
+  nombre_comercial: string | null;
+  plan: string;
+  activo: boolean;
+}
+
+export interface LocationResponse {
+  id: string;
+  company_id: string;
+  nombre: string;
+  direccion: string | null;
+  moneda: string;
+  zona_horaria: string;
+  activo: boolean;
+}
+
+export interface UserResponse {
+  id: string;
+  company_id: string;
+  role_id: string;
+  email: string;
+  nombre: string;
+  activo: boolean;
+}
+
+export interface RoleResponse {
+  id: string;
+  company_id: string;
+  code: string;
+  nombre: string;
+}
+
+export interface CategoryResponse {
+  id: string;
+  company_id: string;
+  parent_id: string | null;
+  nombre: string;
+  orden: number;
+  activo: boolean;
+}
+
+export interface ProductResponse {
+  id: string;
+  company_id: string;
+  category_id: string;
+  kitchen_station_id: string | null;
+  nombre: string;
+  sku: string;
+  precio_venta: string;
+  tiene_receta: boolean;
+  requiere_preparacion: boolean;
+  activo: boolean;
+  disponible: boolean;
+}
+
+export interface TableResponse {
+  id: string;
+  location_id: string;
+  numero: number;
+  nombre: string | null;
+  zona: string | null;
+  capacidad: number;
+  estado: string;
+  activo: boolean;
+}
+
+export interface KitchenStationResponse {
+  id: string;
+  location_id: string;
+  nombre: string;
+  activo: boolean;
+}
+
+export interface PaymentMethodResponse {
+  id: string;
+  company_id: string;
+  nombre: string;
+  tipo: string;
+  activo: boolean;
+}
+
+export interface PosTerminalResponse {
+  id: string;
+  location_id: string;
+  nombre: string;
+  proveedor: string | null;
+  codigo_comercio: string | null;
+  activo: boolean;
+}
+
+export interface ModifierGroupResponse {
+  id: string;
+  company_id: string;
+  nombre: string;
+  tipo_seleccion: string;
+  obligatorio: boolean;
+  min_selecciones: number;
+  max_selecciones: number;
+  activo: boolean;
+}
