@@ -1,11 +1,11 @@
 import { useState } from 'react'
+import { Menu } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/auth/AuthContext'
-import { useActiveLocation } from '@/location/LocationContext'
+import { LocationSelector } from '@/location/LocationSelector'
 
 export function Topbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }) {
   const { me, logout } = useAuth()
-  const { locations, selectedLocationId, selectLocation } = useActiveLocation()
   const navigate = useNavigate()
   const [loggingOut, setLoggingOut] = useState(false)
 
@@ -28,7 +28,7 @@ export function Topbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }) {
           className="rounded-md p-2 text-gray-500 hover:bg-gray-100 md:hidden"
           aria-label="Abrir menú"
         >
-          ☰
+          <Menu className="h-5 w-5" aria-hidden="true" />
         </button>
         <span className="hidden text-sm font-medium text-gray-500 sm:inline">
           {me?.company.razon_social}
@@ -36,22 +36,7 @@ export function Topbar({ onOpenMobileNav }: { onOpenMobileNav: () => void }) {
       </div>
 
       <div className="flex items-center gap-3">
-        {locations.length > 1 && (
-          <label className="hidden items-center gap-2 text-sm text-gray-600 sm:flex">
-            Local:
-            <select
-              value={selectedLocationId ?? ''}
-              onChange={(event) => selectLocation(event.target.value)}
-              className="rounded-md border border-gray-300 py-1 pl-2 pr-7 text-sm focus:border-brand-600 focus:outline-none focus:ring-2 focus:ring-brand-600"
-            >
-              {locations.map((location) => (
-                <option key={location.id} value={location.id}>
-                  {location.nombre}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
+        <LocationSelector className="hidden sm:flex" />
 
         <div className="flex items-center gap-2 text-sm">
           <div className="hidden text-right sm:block">

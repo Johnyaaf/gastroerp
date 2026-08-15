@@ -1,14 +1,18 @@
 @import "tailwindcss";
 
 /*
- * Tokens de color del design system de GastroERP.
+ * Tokens de color del design system de GastroERP (05_FRONTEND_MODULE_01_SPEC.md §5).
  *
- * Decisión de la sección 14.D de 05_FRONTEND_MODULE_01_SPEC.md (comunicada
- * directamente por el Product Owner, ya que el archivo no existe todavía en
- * docs/): el color primario/acento definitivo NO está decidido. Se usa un
- * azul neutro como placeholder configurable — cambiar estos tres valores
- * (--color-brand-500/600/700) es lo único necesario para re-tematizar toda
- * la aplicación más adelante. Sin modo oscuro por ahora.
+ * `brand-*`: color primario/acento — todavía sin definir por el Product
+ * Owner (§14.D). Azul neutro como placeholder configurable: cambiar estos
+ * valores es lo único necesario para re-tematizar la app. Sin modo oscuro
+ * por ahora.
+ *
+ * `success-*` / `warning-*` / `danger-*` / `info-*`: los cuatro colores
+ * semánticos fijos que pide §5 ("éxito verde, advertencia ámbar, peligro
+ * rojo, información azul"). Se definen UNA sola vez aquí — Badge, Toast y
+ * ConfirmDialog los consumen por nombre semántico en vez de hardcodear
+ * `green-*`/`amber-*`/`red-*`/`blue-*` sueltos en cada componente.
  */
 @theme {
   --color-brand-50: #eff6ff;
@@ -22,6 +26,22 @@
   --color-brand-800: #1e40af;
   --color-brand-900: #1e3a8a;
 
+  --color-success-50: #f0fdf4;
+  --color-success-600: #16a34a;
+  --color-success-700: #15803d;
+
+  --color-warning-50: #fffbeb;
+  --color-warning-600: #d97706;
+  --color-warning-700: #b45309;
+
+  --color-danger-50: #fef2f2;
+  --color-danger-600: #dc2626;
+  --color-danger-700: #b91c1c;
+
+  --color-info-50: #eff6ff;
+  --color-info-600: #2563eb;
+  --color-info-700: #1d4ed8;
+
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
 }
 
@@ -29,6 +49,22 @@ html,
 body,
 #root {
   height: 100%;
+}
+
+/*
+ * Tipografía base responsive (§5): 14px en desktop/tablet, 16px en
+ * teléfono (evita el zoom automático de iOS en inputs y mejora legibilidad
+ * táctil). Se fija en `html` — no en `body` — porque todas las utilidades
+ * `text-*` de Tailwind usan `rem`, relativo a la raíz, no a `body`.
+ */
+html {
+  font-size: 100%; /* 16px por defecto (mobile-first) */
+}
+
+@media (min-width: 768px) {
+  html {
+    font-size: 87.5%; /* 14px en tablet/desktop (md+) */
+  }
 }
 
 body {

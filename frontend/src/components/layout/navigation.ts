@@ -1,3 +1,5 @@
+import { LayoutDashboard, type LucideIcon } from 'lucide-react'
+
 /**
  * Navegación del sidebar. Deliberadamente mínima en este incremento (solo
  * Dashboard tiene pantalla real) — se amplía a medida que se construyen las
@@ -6,7 +8,7 @@
 export interface NavItem {
   label: string
   to: string
-  icon: string
+  icon: LucideIcon
 }
 
-export const NAV_ITEMS: NavItem[] = [{ label: 'Dashboard', to: '/', icon: '⌂' }]
+export const NAV_ITEMS: NavItem[] = [{ label: 'Dashboard', to: '/', icon: LayoutDashboard }]

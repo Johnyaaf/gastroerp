@@ -13,6 +13,7 @@ import { Card, CardBody, CardHeader } from '@/components/ui/Card'
 import { Badge } from '@/components/ui/Badge'
 import { Spinner } from '@/components/ui/Spinner'
 import { Breadcrumbs } from '@/components/layout/Breadcrumbs'
+import { PageHeader } from '@/components/layout/PageHeader'
 
 interface ChecklistRowProps {
   label: string
@@ -58,15 +59,10 @@ export function DashboardPage() {
     <div className="mx-auto flex max-w-4xl flex-col gap-6">
       <Breadcrumbs items={[{ label: 'Dashboard' }]} />
 
-      <div>
-        <h1 className="text-xl font-semibold text-gray-900">
-          Hola, {me?.user.nombre.split(' ')[0]} 👋
-        </h1>
-        <p className="mt-1 text-sm text-gray-500">
-          Este es el centro de configuración de {me?.company.razon_social}. A medida que completes
-          cada sección, tu equipo podrá empezar a operar.
-        </p>
-      </div>
+      <PageHeader
+        title={`Hola, ${me?.user.nombre.split(' ')[0] ?? ''} 👋`}
+        description={`Este es el centro de configuración de ${me?.company.razon_social ?? ''}. A medida que completes cada sección, tu equipo podrá empezar a operar.`}
+      />
 
       <Card>
         <CardHeader

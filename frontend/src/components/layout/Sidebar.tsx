@@ -16,7 +16,7 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
             }`
           }
         >
-          <span aria-hidden="true">{item.icon}</span>
+          <item.icon className="h-4 w-4" aria-hidden="true" />
           {item.label}
         </NavLink>
       ))}
