@@ -15,6 +15,8 @@ export interface UsePaginatedResourceResult<T> extends PaginatedResourceState<T>
   page: number
   pageSize: number
   onPageChange: (page: number) => void
+  /** Repite el fetch de la página actual — usarlo tras crear/editar/(des)activar una fila, o para "reintentar" en un error. */
+  reload: () => void
 }
 
 const DEFAULT_PAGE_SIZE = 50
@@ -32,6 +34,7 @@ export function usePaginatedResource<T>(
 ): UsePaginatedResourceResult<T> {
   const { enabled, pageSize = DEFAULT_PAGE_SIZE } = options
   const [page, setPage] = useState(1)
+  const [reloadToken, setReloadToken] = useState(0)
   const [state, setState] = useState<PaginatedResourceState<T>>({
     items: [],
     total: 0,
@@ -63,11 +66,13 @@ export function usePaginatedResource<T>(
       cancelled = true
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, page, pageSize])
+  }, [enabled, page, pageSize, reloadToken])
 
   const onPageChange = useCallback((nextPage: number) => {
     setPage(Math.max(1, nextPage))
   }, [])
 
-  return { ...state, page, pageSize, onPageChange }
+  const reload = useCallback(() => setReloadToken((token) => token + 1), [])
+
+  return { ...state, page, pageSize, onPageChange, reload }
 }

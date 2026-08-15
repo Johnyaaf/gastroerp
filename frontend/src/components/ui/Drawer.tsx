@@ -33,6 +33,17 @@ const FOCUSABLE_SELECTOR =
  */
 export function Drawer({ open, onClose, children, side = 'left', title, footer }: DrawerProps) {
   const panelRef = useRef<HTMLDivElement>(null)
+  // Ver el comentario equivalente en Modal.tsx: `onClose` suele llegar como
+  // closure inline no memoizada, así que el efecto solo depende de `open` y
+  // lee siempre la versión más reciente desde un ref — de lo contrario se
+  // re-ejecuta en cada re-render del padre (ej. cada tecla escrita en un
+  // input del drawer), devuelve el foco al primer elemento enfocable a
+  // mitad de tipeo, y si esa tecla es un espacio sobre un <button> enfocado,
+  // el navegador dispara un click que cierra el drawer solo.
+  const onCloseRef = useRef(onClose)
+  useEffect(() => {
+    onCloseRef.current = onClose
+  })
 
   useEffect(() => {
     if (!open) return
@@ -48,7 +59,7 @@ export function Drawer({ open, onClose, children, side = 'left', title, footer }
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        onClose()
+        onCloseRef.current()
         return
       }
       if (event.key !== 'Tab') return
@@ -76,7 +87,7 @@ export function Drawer({ open, onClose, children, side = 'left', title, footer }
       document.removeEventListener('keydown', handleKeyDown)
       previouslyFocused?.focus()
     }
-  }, [open, onClose])
+  }, [open])
 
   if (!open) return null
 

@@ -136,4 +136,31 @@ describe('Drawer — focus-trap', () => {
     await user.tab()
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Primer link' }))
   })
+
+  it('escribir un espacio en un campo del drawer no lo cierra (regresión: onClose inline no memoizada)', async () => {
+    // Reproduce el caso real de cualquier pantalla que pase `onClose={() =>
+    // ...}` inline (la inmensa mayoría) y tenga un input de texto dentro: si
+    // el efecto de focus-trap dependiera de `onClose` por referencia, se
+    // re-ejecutaría en cada tecla, devolviendo el foco al botón "Cerrar" —
+    // y un espacio sobre un <button> enfocado dispara un click nativo que
+    // cerraría el drawer solo a mitad de tipeo.
+    function TestHarnessWithInput() {
+      const [open, setOpen] = useState(true)
+      const [value, setValue] = useState('')
+      return (
+        <div>
+          <Drawer open={open} onClose={() => setOpen(false)} title="Nuevo local">
+            <input aria-label="Nombre" value={value} onChange={(event) => setValue(event.target.value)} />
+          </Drawer>
+        </div>
+      )
+    }
+    const user = userEvent.setup()
+    render(<TestHarnessWithInput />)
+
+    await user.type(screen.getByLabelText('Nombre'), 'Sucursal Sur')
+
+    expect(screen.getByRole('dialog', { name: 'Nuevo local' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Nombre')).toHaveValue('Sucursal Sur')
+  })
 })

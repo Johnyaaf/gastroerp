@@ -21,6 +21,18 @@ const FOCUSABLE_SELECTOR =
  */
 export function Modal({ open, onClose, title, children, footer }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null)
+  // `onClose` casi siempre llega como closure inline (no memoizada) desde el
+  // caller. Si el efecto dependiera de `onClose` por referencia, se
+  // re-ejecutaría en cada re-render del padre (ej. cada tecla escrita en un
+  // input dentro del modal), volviendo a mover el foco al primer elemento
+  // enfocable en pleno tipeo — y si esa tecla es un espacio justo cuando el
+  // foco cae sobre un <button>, el navegador dispara un click y cierra el
+  // modal solo. Por eso el efecto solo depende de `open`; la versión más
+  // reciente de `onClose` se lee de un ref.
+  const onCloseRef = useRef(onClose)
+  useEffect(() => {
+    onCloseRef.current = onClose
+  })
 
   useEffect(() => {
     if (!open) return
@@ -36,7 +48,7 @@ export function Modal({ open, onClose, title, children, footer }: ModalProps) {
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
-        onClose()
+        onCloseRef.current()
         return
       }
       if (event.key !== 'Tab') return
@@ -64,7 +76,7 @@ export function Modal({ open, onClose, title, children, footer }: ModalProps) {
       document.removeEventListener('keydown', handleKeyDown)
       previouslyFocused?.focus()
     }
-  }, [open, onClose])
+  }, [open])
 
   if (!open) return null
 

@@ -31,7 +31,7 @@ function columns(): Column<LocationResponse>[] {
 }
 
 function LocationsTable() {
-  const { items, total, page, pageSize, loading, error, onPageChange } = usePaginatedResource(
+  const { items, total, page, pageSize, loading, error, onPageChange, reload } = usePaginatedResource(
     listLocations,
     { enabled: true, pageSize: 2 },
   )
@@ -40,12 +40,15 @@ function LocationsTable() {
   if (error) return <p>Error</p>
 
   return (
-    <DataTable
-      columns={columns()}
-      rows={items}
-      getRowKey={(row) => row.id}
-      pagination={{ page, pageSize, totalItems: total, onPageChange }}
-    />
+    <div>
+      <button onClick={reload}>recargar</button>
+      <DataTable
+        columns={columns()}
+        rows={items}
+        getRowKey={(row) => row.id}
+        pagination={{ page, pageSize, totalItems: total, onPageChange }}
+      />
+    </div>
   )
 }
 
@@ -109,5 +112,23 @@ describe('usePaginatedResource + DataTable — wireo real de punta a punta', () 
     await waitFor(() => expect(screen.getAllByText('Local Centro')).toHaveLength(2))
     expect(screen.getByText('Página 1 de 1')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Página siguiente' })).toBeDisabled()
+  })
+
+  it('reload() repite el fetch de la página actual (para refrescar tras mutar una fila, o reintentar)', async () => {
+    setAccessToken('token-de-prueba')
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => {
+      const body: Page<LocationResponse> = { items: [ALL_LOCATIONS[0]!, ALL_LOCATIONS[1]!], total: 2 }
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    })
+
+    const user = userEvent.setup()
+    render(<LocationsTable />)
+
+    await waitFor(() => expect(screen.getAllByText('Local Centro')).toHaveLength(2))
+    expect(fetchSpy).toHaveBeenCalledTimes(1)
+
+    await user.click(screen.getByText('recargar'))
+
+    await waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2))
   })
 })

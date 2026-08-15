@@ -38,8 +38,44 @@ function withQuery(path: string, params?: ListParams): string {
 
 export const getCompany = (): Promise<CompanyResponse> => apiRequest('/company')
 
+export interface UpdateCompanyPayload {
+  razon_social?: string
+  rut?: string
+  nombre_comercial?: string | null
+  activo?: boolean
+}
+
+export const updateCompany = (payload: UpdateCompanyPayload): Promise<CompanyResponse> =>
+  apiRequest('/company', { method: 'PATCH', body: payload })
+
 export const listLocations = (params?: ListParams): Promise<Page<LocationResponse>> =>
   apiRequest(withQuery('/locations', params))
+
+export interface CreateLocationPayload {
+  nombre: string
+  direccion?: string | null
+  moneda?: string
+  zona_horaria?: string
+}
+
+export interface UpdateLocationPayload {
+  nombre?: string
+  direccion?: string | null
+  moneda?: string
+  zona_horaria?: string
+}
+
+export const createLocation = (payload: CreateLocationPayload): Promise<LocationResponse> =>
+  apiRequest('/locations', { method: 'POST', body: payload })
+
+export const updateLocation = (id: string, payload: UpdateLocationPayload): Promise<LocationResponse> =>
+  apiRequest(`/locations/${id}`, { method: 'PATCH', body: payload })
+
+export const deactivateLocation = (id: string): Promise<LocationResponse> =>
+  apiRequest(`/locations/${id}/deactivate`, { method: 'POST' })
+
+export const activateLocation = (id: string): Promise<LocationResponse> =>
+  apiRequest(`/locations/${id}/activate`, { method: 'POST' })
 
 export const listUsers = (params?: ListParams): Promise<Page<UserResponse>> =>
   apiRequest(withQuery('/users', params))
