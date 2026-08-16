@@ -1,15 +1,22 @@
 # GastroERP — Modelo de Base de Datos
 
-**Versión:** 0.1 — Fase 0
-**Depende de:** 01_PRODUCT_REQUIREMENTS.md, 02_ARCHITECTURE.md (ambos validados)
-**Motor:** PostgreSQL 17, esquema compartido con `tenant_id` (ver decisión 1.1
-de 02_ARCHITECTURE.md — pendiente de tu validación final).
+**Versión:** 0.4 — corregido tras auditoría post-Bloque 2 de frontend (rol único, 24 permisos reales)
+**Depende de:** 01_PRODUCT_REQUIREMENTS.md v0.2, 02_ARCHITECTURE.md v0.3
+**Motor:** PostgreSQL 17, esquema compartido, con `company_id` como
+identificador de tenant en cada tabla que corresponda (ver decisión 1.1 de
+02_ARCHITECTURE.md — decisión tomada, RLS queda como deuda técnica explícita).
 
-Convención: toda tabla de negocio (excepto catálogos globales como
-`units_of_measure` si se decide compartirlos entre tenants) incluye
-`tenant_id UUID NOT NULL` y un índice compuesto que lo incluye como primer
-componente. Toda tabla incluye `created_at, updated_at`; las tablas donde el
-soft delete aplica incluyen `deleted_at, deleted_by`.
+Convención: toda tabla de negocio (excepto catálogos globales del sistema
+como `units_of_measure` o `permissions`) incluye `company_id UUID NOT NULL`
+como identificador de tenant, con un índice compuesto que lo incluye como
+primer componente. **Corregido en auditoría Code-Ready:** el identificador de
+tenant se llama literalmente `company_id` en todas las tablas — no existe ni
+existirá una columna separada llamada `tenant_id`; el documento anterior usaba
+ambos nombres de forma intercambiable, lo cual es una fuente de confusión real
+para quien implemente. Toda tabla incluye `created_at, updated_at`. El
+mecanismo de desactivación varía por tipo de entidad — ver 02_ARCHITECTURE.md
+§1.6 para la regla completa (no existe una columna `deleted_at` genérica en
+este esquema).
 
 Este documento describe entidades y relaciones a nivel de diseño. Los tipos
 exactos (por ejemplo `NUMERIC(12,4)` vs `NUMERIC(14,6)` para cantidades de
@@ -24,6 +31,9 @@ no se congelan aquí.
 erDiagram
     COMPANIES ||--o{ LOCATIONS : tiene
     COMPANIES ||--o{ USERS : emplea
+    COMPANIES ||--o{ ROLES : "tiene su propia copia de"
+    USERS ||--o{ USER_LOCATIONS : autorizado_en
+    LOCATIONS ||--o{ USER_LOCATIONS : autoriza_a
     USERS }o--o{ ROLES : asignado
     ROLES ||--o{ ROLE_PERMISSIONS : otorga
     PERMISSIONS ||--o{ ROLE_PERMISSIONS : incluida_en
@@ -81,13 +91,54 @@ soporta N desde el día uno.
 - `nombre`, `direccion`, `zona_horaria`, `moneda`
 
 ### `users`
-- `id UUID PK`, `company_id FK`
+- `id UUID PK`, `company_id FK`, `role_id FK` — **corregido, cierre de
+  auditoría post-Bloque 2 de frontend:** un usuario tiene exactamente **un**
+  rol, vía FK directa en `users`, no una relación N a N. Esta ya era la
+  implementación real desde el Incremento 1 del backend (`role_id NOT NULL`
+  en `users`, sin tabla `user_roles`), pero nunca se retro-documentó aquí —
+  el texto anterior de este documento seguía prometiendo multi-rol. Se
+  formaliza como decisión cerrada: no hay ningún caso de uso real hoy que
+  requiera que un usuario tenga más de un rol simultáneo.
 - `email UNIQUE por company_id`, `password_hash`, `nombre`
 - `activo BOOLEAN`
 
-### `roles`, `permissions`, `role_permissions`, `user_roles`
-Modelo RBAC configurable (no hardcodeado), N a N entre usuarios y roles, y
-entre roles y permisos.
+### `user_locations`
+**Nueva — entidad faltante detectada en auditoría Code-Ready.** La pantalla
+D.4 del Módulo 01 exige "locales autorizados" por usuario, pero no existía
+tabla que lo modelara. Asociación N a N entre `users` y `locations`.
+- `id UUID PK`, `user_id FK`, `location_id FK`
+- `UNIQUE(user_id, location_id)` — no tiene sentido autorizar dos veces el
+  mismo local al mismo usuario.
+- **Regla de negocio (cierre P.3/P.5, no expresable como constraint simple de
+  PostgreSQL — se aplica en `application/` y se cubre con test):** todo
+  usuario debe tener al menos un local autorizado, incluido ADMIN. Se
+  garantiza creando el primer `user_locations` en la misma transacción que
+  crea el usuario, y bloqueando la desactivación del último local autorizado
+  de un usuario (mismo patrón que "no desactivar el único local activo de la
+  empresa"). Para ADMIN esta fila existe por consistencia de datos, pero la
+  autorización efectiva de ADMIN no depende de ella (ver 02_ARCHITECTURE §3).
+
+### `roles`
+**Corregido en auditoría Code-Ready:** `roles` pasa a tener `company_id FK`
+— cada empresa tiene su propia copia de los 6 roles del sistema
+(ADMIN, GERENTE, CAJERO, GARZÓN, COCINA, BODEGA), sembrada automáticamente al
+crear la empresa. Esto corrige un problema real de aislamiento: con `roles`
+global, editar la matriz de permisos de un rol en una empresa afectaría a
+todas las empresas del sistema.
+- `id UUID PK`, `company_id FK`, `codigo` (`ADMIN, GERENTE, CAJERO, GARZON,
+  COCINA, BODEGA`), `nombre`, `editable BOOLEAN` (`false` para ADMIN)
+
+### `permissions`
+Catálogo **global** (sin `company_id`) — representa capacidades fijas del
+código (ej. `products.manage`, `locations.manage`), no configuración de
+negocio. Son **24 códigos reales** (no 22 — corregido, ver listado exacto en
+04_MODULE_01_SPEC.md §N.1, actualizado tras auditoría post-Bloque 2).
+- `id UUID PK`, `codigo` (único, ej. `products.manage`), `modulo`, `descripcion`
+
+### `role_permissions`
+- `role_id FK` (a un rol de una empresa específica), `permission_id FK` (al
+  catálogo global). **No existe tabla `user_roles`** — ver corrección en
+  `users` arriba.
 
 ---
 
@@ -301,6 +352,9 @@ puede garantizar integridad referencial sobre un par `tipo + id` genérico.
   reversas, ver regla 4.1 de PRD)
 - **CHECK constraint:** exactamente una de las columnas de origen anteriores
   debe estar no nula (nunca cero, nunca más de una) — se aplica según `tipo`.
+  Ver regla de integridad §10.6: `DEVOLUCION_COMPRA`/`DEVOLUCION_VENTA`
+  reutilizan `purchase_receipt_item_id`/`order_item_id`; `TRANSFERENCIA`
+  queda como deuda documentada, sin columna de origen todavía.
 - `cantidad`, `unit_of_measure_id FK`
 - `costo_unitario`, `stock_anterior`, `stock_posterior`
 - `usuario_id FK`, `observacion`
@@ -365,9 +419,24 @@ profundo en el MVP — evitar sobre-construir estos módulos ahora.
    histórica nunca cambia de costo porque alguien edite la receta hoy.
 4. Ninguna tabla de negocio permite DELETE físico salvo catálogos puramente
    de configuración sin historial (ej. `payment_methods` antes de tener
-   pagos asociados). Todo lo demás usa `deleted_at`.
-5. Toda tabla con `tenant_id` (via `company_id`) tiene ese campo indexado como
-   primer componente de sus índices compuestos principales, anticipando RLS.
+   pagos asociados). **Corregido en auditoría Code-Ready:** el mecanismo NO es
+   una columna genérica `deleted_at` (ninguna tabla la tiene) — es `activo`
+   para maestros, campos de estado específicos para transaccionales, y
+   append-only/versionado donde corresponde (ver detalle completo en
+   02_ARCHITECTURE.md §1.6).
+5. Toda tabla con `company_id` (identificador de tenant) tiene ese campo
+   indexado como primer componente de sus índices compuestos principales,
+   anticipando una futura política de RLS.
+6. **Deuda documentada, fuera de alcance del Módulo 01 (detectada en auditoría
+   Code-Ready):** los tipos de movimiento `DEVOLUCION_COMPRA`,
+   `DEVOLUCION_VENTA` y `TRANSFERENCIA` de `inventory_movements` no tienen
+   columna de origen definida todavía. `DEVOLUCION_COMPRA` mapea naturalmente
+   a `purchase_receipt_item_id` y `DEVOLUCION_VENTA` a `order_item_id`
+   (mismas columnas ya existentes, reutilizadas), pero `TRANSFERENCIA` (entre
+   locales) no tiene ninguna entidad que la represente — se requiere una tabla
+   `location_transfers` que el Módulo de Inventario deberá diseñar
+   explícitamente. No se resuelve aquí porque ninguna de estas tablas se
+   construye en el Módulo 01.
 
 ---
 
