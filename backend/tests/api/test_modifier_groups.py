@@ -143,6 +143,65 @@ async def test_gerente_puede_crear_modificador_dentro_del_grupo(
 
 
 @pytest.mark.asyncio
+async def test_listar_modificadores_de_un_grupo(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+
+    group_response = await client.post(
+        "/api/v1/modifier-groups",
+        json={"nombre": "Extras", "tipo_seleccion": "multiple", "max_selecciones": 3},
+        headers=auth_header_for(admin),
+    )
+    group_id = group_response.json()["id"]
+
+    for nombre in ["Extra queso", "Extra tocino"]:
+        await client.post(
+            f"/api/v1/modifier-groups/{group_id}/modifiers",
+            json={"nombre": nombre},
+            headers=auth_header_for(admin),
+        )
+
+    response = await client.get(
+        f"/api/v1/modifier-groups/{group_id}/modifiers", headers=auth_header_for(admin)
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 2
+    assert {m["nombre"] for m in body["items"]} == {"Extra queso", "Extra tocino"}
+
+
+@pytest.mark.asyncio
+async def test_listar_modificadores_de_grupo_de_otra_empresa_da_404(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company_a = await make_company(db_session, razon_social="Empresa A")
+    location_a = await make_location(db_session, company_a)
+    roles_a = await seed_company(db_session, company_a)
+    admin_a, _ = await make_user(db_session, company_a, roles_a["ADMIN"], [location_a])
+
+    company_b = await make_company(db_session, razon_social="Empresa B")
+    roles_b = await seed_company(db_session, company_b)
+    location_b = await make_location(db_session, company_b)
+    admin_b, _ = await make_user(db_session, company_b, roles_b["ADMIN"], [location_b])
+    group_b_response = await client.post(
+        "/api/v1/modifier-groups",
+        json={"nombre": "Extras B", "tipo_seleccion": "multiple", "max_selecciones": 3},
+        headers=auth_header_for(admin_b),
+    )
+    group_b_id = group_b_response.json()["id"]
+
+    response = await client.get(
+        f"/api/v1/modifier-groups/{group_b_id}/modifiers", headers=auth_header_for(admin_a)
+    )
+    assert response.status_code == 404
+
+
+@pytest.mark.asyncio
 async def test_desactivar_grupo_y_modificador(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:

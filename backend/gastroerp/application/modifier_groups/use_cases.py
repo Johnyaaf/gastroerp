@@ -233,6 +233,24 @@ async def activate_modifier_group(
 # --------------------------------------------------------------------------
 
 
+async def list_modifiers(
+    session: AsyncSession, actor: AuthContext, group_id: uuid.UUID, *, limit: int, offset: int
+) -> tuple[list[Modifier], int]:
+    """Gap cerrado a pedido del Product Owner (Frontend Bloque 5): antes de
+    esto no existía forma de leer los modificadores de un grupo — solo
+    crearlos/editarlos por ID ya conocido. Bloqueaba la pantalla
+    "Modificadores" (expansión por grupo)."""
+    await _get_group_or_404(session, actor, group_id)
+    base_filter = Modifier.modifier_group_id == group_id
+    total = (
+        await session.execute(select(func.count()).select_from(Modifier).where(base_filter))
+    ).scalar_one()
+    stmt = (
+        select(Modifier).where(base_filter).order_by(Modifier.nombre).limit(limit).offset(offset)
+    )
+    return list((await session.execute(stmt)).scalars().all()), total
+
+
 def _modifier_snapshot(modifier: Modifier) -> dict:
     return {
         "nombre": modifier.nombre,

@@ -196,6 +196,19 @@ async def activate_modifier_group(
 # --------------------------------------------------------------------------
 
 
+@router.get("/{group_id}/modifiers", response_model=Page[ModifierResponse])
+async def list_modifiers(
+    group_id: uuid.UUID,
+    auth: AuthContext = Depends(require_permission("modifier_groups.view")),
+    pagination: PaginationParams = Depends(pagination_params),
+    session: AsyncSession = Depends(get_db_session),
+) -> Page[ModifierResponse]:
+    modifiers, total = await use_cases.list_modifiers(
+        session, auth, group_id, limit=pagination.limit, offset=pagination.offset
+    )
+    return Page(items=[ModifierResponse.from_model(m) for m in modifiers], total=total)
+
+
 @router.post(
     "/{group_id}/modifiers", response_model=ModifierResponse, status_code=status.HTTP_201_CREATED
 )
