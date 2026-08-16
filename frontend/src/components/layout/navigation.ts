@@ -6,6 +6,8 @@ import {
   LayoutDashboard,
   LayoutGrid,
   MapPin,
+  Package,
+  Puzzle,
   ShieldCheck,
   Tags,
   Users,
@@ -18,7 +20,8 @@ import {
  * pantallas de 04_MODULE_01_SPEC.md §D, no antes (Bloque 1: Empresa y
  * Locales; Bloque 2: Usuarios y Roles/permisos; Bloque 3: Categorías,
  * Estaciones, Medios de pago, Terminales, Motivos de cancelación; Bloque 4:
- * Mesas; Productos — el último bloque — llega en un incremento futuro).
+ * Mesas; Bloque 5: Productos, Variantes y Modificadores — el último bloque
+ * del Módulo 01).
  */
 export interface NavItem {
   label: string
@@ -30,6 +33,8 @@ export interface NavItem {
 
 export const NAV_ITEMS: NavItem[] = [
   { label: 'Dashboard', to: '/', icon: LayoutDashboard },
+  { label: 'Productos', to: '/productos', icon: Package, permission: 'products.view' },
+  { label: 'Modificadores', to: '/modificadores', icon: Puzzle, permission: 'modifier_groups.view' },
   { label: 'Categorías', to: '/categorias', icon: Tags, permission: 'categories.view' },
   { label: 'Estaciones de cocina', to: '/estaciones', icon: ChefHat, permission: 'kitchen_stations.view' },
   { label: 'Medios de pago', to: '/medios-de-pago', icon: Wallet, permission: 'payment_methods.view' },

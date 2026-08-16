@@ -17,10 +17,14 @@ import type {
   CompanyResponse,
   KitchenStationResponse,
   LocationResponse,
+  ModifierGroupResponse,
+  ModifierResponse,
   Page,
   PaymentMethodResponse,
   PosTerminalResponse,
+  ProductModifierResponse,
   ProductResponse,
+  ProductVariantResponse,
   RoleResponse,
   TableResponse,
   UserResponse,
@@ -161,8 +165,169 @@ export const deactivateCategory = (id: string): Promise<CategoryResponse> =>
 export const activateCategory = (id: string): Promise<CategoryResponse> =>
   apiRequest(`/categories/${id}/activate`, { method: 'POST' })
 
-export const listProducts = (params?: ListParams): Promise<Page<ProductResponse>> =>
+export interface ListProductsParams extends ListParams {
+  /** Único filtro real que soporta GET /products server-side — estación,
+   * disponibilidad y estado se filtran en el cliente (ver informe). */
+  category_id?: string
+}
+
+export const listProducts = (params?: ListProductsParams): Promise<Page<ProductResponse>> =>
   apiRequest(withQuery('/products', params))
+
+export const getProduct = (id: string): Promise<ProductResponse> => apiRequest(`/products/${id}`)
+
+export interface CreateProductPayload {
+  nombre: string
+  sku: string
+  category_id: string
+  precio_venta: string
+  kitchen_station_id?: string | null
+  requiere_preparacion?: boolean
+  tiene_receta?: boolean
+}
+
+export interface UpdateProductPayload {
+  nombre?: string
+  sku?: string
+  category_id?: string
+  precio_venta?: string
+  kitchen_station_id?: string | null
+  requiere_preparacion?: boolean
+  tiene_receta?: boolean
+}
+
+export const createProduct = (payload: CreateProductPayload): Promise<ProductResponse> =>
+  apiRequest('/products', { method: 'POST', body: payload })
+
+export const updateProduct = (id: string, payload: UpdateProductPayload): Promise<ProductResponse> =>
+  apiRequest(`/products/${id}`, { method: 'PATCH', body: payload })
+
+export const activateProduct = (id: string): Promise<ProductResponse> =>
+  apiRequest(`/products/${id}/activate`, { method: 'POST' })
+
+export const deactivateProduct = (id: string): Promise<ProductResponse> =>
+  apiRequest(`/products/${id}/deactivate`, { method: 'POST' })
+
+/** Sin auditoría a propósito (04_MODULE_01_SPEC.md §J): acción operativa de alta frecuencia. */
+export const toggleProductAvailability = (id: string): Promise<ProductResponse> =>
+  apiRequest(`/products/${id}/toggle-availability`, { method: 'POST' })
+
+export const listProductVariants = (
+  productId: string,
+  params?: ListParams,
+): Promise<Page<ProductVariantResponse>> => apiRequest(withQuery(`/products/${productId}/variants`, params))
+
+export interface CreateProductVariantPayload {
+  nombre: string
+  precio_venta_override?: string | null
+  sku?: string | null
+  kitchen_station_id?: string | null
+}
+
+export interface UpdateProductVariantPayload {
+  nombre?: string
+  precio_venta_override?: string | null
+  sku?: string | null
+  kitchen_station_id?: string | null
+}
+
+export const createProductVariant = (
+  productId: string,
+  payload: CreateProductVariantPayload,
+): Promise<ProductVariantResponse> =>
+  apiRequest(`/products/${productId}/variants`, { method: 'POST', body: payload })
+
+export const updateProductVariant = (
+  productId: string,
+  variantId: string,
+  payload: UpdateProductVariantPayload,
+): Promise<ProductVariantResponse> =>
+  apiRequest(`/products/${productId}/variants/${variantId}`, { method: 'PATCH', body: payload })
+
+/** DELETE físico real, no soft-delete (deuda técnica documentada en el backend: `order_items` todavía no existe). */
+export const deleteProductVariant = (productId: string, variantId: string): Promise<void> =>
+  apiRequest(`/products/${productId}/variants/${variantId}`, { method: 'DELETE' })
+
+/** Array plano, no `Page<T>` — mismo patrón de excepción que /cancellation-reasons (ver informe). */
+export const listProductModifierGroups = (productId: string): Promise<ProductModifierResponse[]> =>
+  apiRequest(`/products/${productId}/modifier-groups`)
+
+export const attachModifierGroup = (
+  productId: string,
+  modifierGroupId: string,
+): Promise<ProductModifierResponse> =>
+  apiRequest(`/products/${productId}/modifier-groups`, {
+    method: 'POST',
+    body: { modifier_group_id: modifierGroupId, product_variant_id: null },
+  })
+
+export const detachModifierGroup = (productId: string, associationId: string): Promise<void> =>
+  apiRequest(`/products/${productId}/modifier-groups/${associationId}`, { method: 'DELETE' })
+
+export const listModifierGroups = (params?: ListParams): Promise<Page<ModifierGroupResponse>> =>
+  apiRequest(withQuery('/modifier-groups', params))
+
+export interface CreateModifierGroupPayload {
+  nombre: string
+  tipo_seleccion: string
+  obligatorio?: boolean
+  min_selecciones?: number
+  max_selecciones?: number
+}
+
+export interface UpdateModifierGroupPayload {
+  nombre?: string
+  tipo_seleccion?: string
+  obligatorio?: boolean
+  min_selecciones?: number
+  max_selecciones?: number
+}
+
+export const createModifierGroup = (payload: CreateModifierGroupPayload): Promise<ModifierGroupResponse> =>
+  apiRequest('/modifier-groups', { method: 'POST', body: payload })
+
+export const updateModifierGroup = (
+  id: string,
+  payload: UpdateModifierGroupPayload,
+): Promise<ModifierGroupResponse> => apiRequest(`/modifier-groups/${id}`, { method: 'PATCH', body: payload })
+
+export const deactivateModifierGroup = (id: string): Promise<ModifierGroupResponse> =>
+  apiRequest(`/modifier-groups/${id}/deactivate`, { method: 'POST' })
+
+export const activateModifierGroup = (id: string): Promise<ModifierGroupResponse> =>
+  apiRequest(`/modifier-groups/${id}/activate`, { method: 'POST' })
+
+export const listModifiers = (groupId: string, params?: ListParams): Promise<Page<ModifierResponse>> =>
+  apiRequest(withQuery(`/modifier-groups/${groupId}/modifiers`, params))
+
+export interface CreateModifierPayload {
+  nombre: string
+  precio_adicional?: string
+}
+
+export interface UpdateModifierPayload {
+  nombre?: string
+  precio_adicional?: string
+}
+
+export const createModifier = (
+  groupId: string,
+  payload: CreateModifierPayload,
+): Promise<ModifierResponse> =>
+  apiRequest(`/modifier-groups/${groupId}/modifiers`, { method: 'POST', body: payload })
+
+export const updateModifier = (
+  groupId: string,
+  modifierId: string,
+  payload: UpdateModifierPayload,
+): Promise<ModifierResponse> =>
+  apiRequest(`/modifier-groups/${groupId}/modifiers/${modifierId}`, { method: 'PATCH', body: payload })
+
+export const deactivateModifier = (groupId: string, modifierId: string): Promise<ModifierResponse> =>
+  apiRequest(`/modifier-groups/${groupId}/modifiers/${modifierId}/deactivate`, { method: 'POST' })
+
+export const activateModifier = (groupId: string, modifierId: string): Promise<ModifierResponse> =>
+  apiRequest(`/modifier-groups/${groupId}/modifiers/${modifierId}/activate`, { method: 'POST' })
 
 export interface ListTablesParams extends ListParams {
   location_id?: string

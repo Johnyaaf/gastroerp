@@ -17,6 +17,9 @@ import { MediosDePagoPage } from '@/pages/MediosDePagoPage'
 import { TerminalesPage } from '@/pages/TerminalesPage'
 import { MotivosCancelacionPage } from '@/pages/MotivosCancelacionPage'
 import { MesasPage } from '@/pages/MesasPage'
+import { ProductosPage } from '@/pages/ProductosPage'
+import { ProductoFormPage } from '@/pages/ProductoFormPage'
+import { ModificadoresPage } from '@/pages/ModificadoresPage'
 import { ForbiddenPage } from '@/pages/ForbiddenPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
 
@@ -128,6 +131,38 @@ export default function App() {
             />
             {/* Sin PermissionRoute: catálogo de sistema, cualquier usuario autenticado lo puede ver (§2.0). */}
             <Route path="motivos-cancelacion" element={<MotivosCancelacionPage />} />
+            <Route
+              path="productos"
+              element={
+                <PermissionRoute permission="products.view">
+                  <ProductosPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="productos/nuevo"
+              element={
+                <PermissionRoute permission="products.manage">
+                  <ProductoFormPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="productos/:productId"
+              element={
+                <PermissionRoute permission="products.view">
+                  <ProductoFormPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="modificadores"
+              element={
+                <PermissionRoute permission="modifier_groups.view">
+                  <ModificadoresPage />
+                </PermissionRoute>
+              }
+            />
           </Route>
 
           <Route path="/404" element={<NotFoundPage />} />

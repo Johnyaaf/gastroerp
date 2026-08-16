@@ -163,3 +163,30 @@ export interface ModifierGroupResponse {
   max_selecciones: number;
   activo: boolean;
 }
+
+export interface ModifierResponse {
+  id: string;
+  modifier_group_id: string;
+  nombre: string;
+  precio_adicional: string;
+  ingredient_id: string | null;
+  cantidad_ingrediente: string | null;
+  activo: boolean;
+}
+
+export interface ProductVariantResponse {
+  id: string;
+  product_id: string;
+  nombre: string;
+  precio_venta_override: string | null;
+  sku: string | null;
+  kitchen_station_id: string | null;
+  activo: boolean;
+}
+
+export interface ProductModifierResponse {
+  id: string;
+  product_id: string;
+  product_variant_id: string | null;
+  modifier_group_id: string;
+}
