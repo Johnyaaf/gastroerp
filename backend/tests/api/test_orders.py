@@ -521,6 +521,55 @@ async def test_deliver_transiciona_a_entregado_y_orden_a_servida(
 
 
 @pytest.mark.asyncio
+async def test_agregar_item_a_orden_servida_la_vuelve_a_en_preparacion(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """06_MODULE_02_SPEC.md §E (v1.4): agregar un ítem a una orden SERVIDA
+    está permitido y dispara la vuelta automática a EN_PREPARACION."""
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category)
+    product_postre = await make_product(db_session, company, category, nombre="Postre")
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    headers = auth_header_for(admin)
+
+    order = await _create_order_with_item(client, headers, str(location.id), str(product.id))
+    item_id = order["items"][0]["id"]
+    await client.post(f"/api/v1/orders/{order['id']}/items/{item_id}/send-to-kitchen", headers=headers)
+    await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "en_preparacion"},
+        headers=headers,
+    )
+    await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "listo"},
+        headers=headers,
+    )
+    await client.post(f"/api/v1/orders/{order['id']}/items/{item_id}/deliver", headers=headers)
+
+    mid_response = await client.get(f"/api/v1/orders/{order['id']}", headers=headers)
+    assert mid_response.json()["estado_servicio"] == "servida"
+
+    add_response = await client.post(
+        f"/api/v1/orders/{order['id']}/items",
+        json={
+            "client_request_id": str(uuid.uuid4()),
+            "product_id": str(product_postre.id),
+            "cantidad": "1",
+        },
+        headers=headers,
+    )
+    assert add_response.status_code == 201
+    assert add_response.json()["estado"] == "nuevo"
+
+    final_response = await client.get(f"/api/v1/orders/{order['id']}", headers=headers)
+    assert final_response.json()["estado_servicio"] == "en_preparacion"
+
+
+@pytest.mark.asyncio
 async def test_deliver_item_no_listo_da_409(client: AsyncClient, db_session: AsyncSession) -> None:
     company = await make_company(db_session)
     location = await make_location(db_session, company)

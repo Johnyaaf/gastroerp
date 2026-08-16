@@ -11,12 +11,14 @@ Concurrencia (02_ARCHITECTURE.md §5.2, 06_MODULE_02_SPEC.md §F.1):
 - Total de la orden: `SELECT ... FOR UPDATE` sobre la fila de la orden antes
   de recalcular, en la misma transacción que agrega, cancela, o transiciona
   un ítem — ver `_recalculate_total`.
-- `orders.estado_servicio` (condición SERVIDA): mismo bloqueo (`SELECT ...
-  FOR UPDATE`) — ver `_recalculate_estado_servicio`, el único punto que
-  decide esta transición, llamado incondicionalmente desde las cuatro
-  operaciones que mutan `order_items.estado` (corrección post-Incremento 2:
-  antes vivía repetida/incompleta por operación, y `cancel_item` se quedó
-  afuera — un ítem cancelado nunca disparaba el recálculo).
+- `orders.estado_servicio` (SERVIDA/EN_PREPARACION): mismo bloqueo
+  (`SELECT ... FOR UPDATE`) — ver `_recalculate_estado_servicio`, el único
+  punto que decide esta transición, llamado incondicionalmente desde las
+  CINCO operaciones que mutan `order_items` (envío a comanda, estado de
+  cocina, entrega, cancelación, y agregar un ítem — corrección post-
+  Incremento 2, donde `cancel_item` se quedó afuera, y decisión del
+  Product Owner post-Incremento 3: agregar un ítem a una orden `servida`
+  está permitido y la revierte a `en_preparacion`).
 - Transición de estado de ítem (envío a comanda, estado de cocina, entrega,
   cancelación): `UPDATE ... WHERE estado = :origen_esperado` condicional —
   nunca se pre-valida el estado con una lectura simple antes del UPDATE (el
@@ -314,6 +316,7 @@ async def add_item(
 
     item = await _insert_item(session, actor, order, data)
     await _recalculate_total(session, order.id)
+    await _recalculate_estado_servicio(session, order.id)
 
     await session.commit()
     await session.refresh(item)
@@ -555,27 +558,34 @@ _NON_TERMINAL_ITEM_STATES: tuple[str, ...] = ("nuevo", "recibido", "en_preparaci
 
 async def _recalculate_estado_servicio(session: AsyncSession, order_id: uuid.UUID) -> None:
     """
-    Único punto de recálculo de la condición SERVIDA (06_MODULE_02_SPEC.md
-    §E, corrección post-Incremento 2: cancelar el último ítem pendiente no
-    disparaba este recálculo porque la lógica vivía repetida/incompleta en
-    cada operación). Se llama INCONDICIONALMENTE después de las cuatro
-    operaciones que mutan `order_items.estado` — envío a comanda, estado de
-    cocina, entrega, cancelación — nunca como una lista de casos especiales
-    que se pueda volver a olvidar un camino.
+    Único punto de recálculo de `servida`/`en_preparacion` (06_MODULE_02_SPEC.md
+    §E, corrección post-Incremento 2 + decisión del Product Owner post-
+    Incremento 3: agregar un ítem a una orden `servida` está permitido y la
+    hace volver a `en_preparacion`). Se llama INCONDICIONALMENTE después de
+    las CINCO operaciones que mutan `order_items` — envío a comanda, estado
+    de cocina, entrega, cancelación, y agregar un ítem — nunca como una
+    lista de casos especiales que se pueda volver a olvidar un camino (eso
+    fue exactamente el gap real del Incremento 2 con `cancel_item`).
 
-    Condición exacta: al menos un ítem `entregado` Y ningún ítem en estado
-    no terminal. Una orden completamente vaciada por cancelaciones (cero
-    ítems entregados) NO pasa a `servida` — nada se sirvió.
+    Condición SERVIDA: al menos un ítem `entregado` Y ningún ítem en estado
+    no terminal. Una orden vaciada por cancelaciones (cero entregados) NO
+    pasa a `servida` — nada se sirvió.
+
+    `servida` NO es un estado final feliz que solo se abandona por
+    anulación: si aparece un ítem no terminal en una orden `servida` (ej.
+    se agrega un postre después de la entrega completa), la orden vuelve a
+    `en_preparacion` — es el comportamiento esperado de un restaurante
+    real, no un caso especial.
 
     Mismo bloqueo transaccional ya usado para `total`: `SELECT ... FOR
     UPDATE` sobre la orden antes de decidir, en la misma transacción que la
-    transición del ítem.
+    transición/alta del ítem.
     """
     locked_order = (
         await session.execute(select(Order).where(Order.id == order_id).with_for_update())
     ).scalar_one()
 
-    if locked_order.estado_servicio in ("anulada", "cerrada", "servida"):
+    if locked_order.estado_servicio in ("anulada", "cerrada"):
         return
 
     non_terminal_stmt = select(func.count()).select_from(OrderItem).where(
@@ -583,6 +593,11 @@ async def _recalculate_estado_servicio(session: AsyncSession, order_id: uuid.UUI
     )
     non_terminal = (await session.execute(non_terminal_stmt)).scalar_one()
     if non_terminal > 0:
+        if locked_order.estado_servicio == "servida":
+            locked_order.estado_servicio = "en_preparacion"
+        return
+
+    if locked_order.estado_servicio == "servida":
         return
 
     delivered_stmt = select(func.count()).select_from(OrderItem).where(

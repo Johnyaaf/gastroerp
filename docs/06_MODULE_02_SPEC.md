@@ -195,11 +195,20 @@ anulada
   orden completamente vaciada por cancelaciones pasaría a `servida` de
   forma vacía (cero ítems no cancelados cumple "todos están entregado"
   trivialmente), lo cual no tiene sentido de negocio: nada se sirvió.
-  **Disparador:** el recálculo se ejecuta después de **cualquier**
-  transición de `order_items` que pueda cambiar el resultado — envío a
-  comanda, transición de cocina, entrega, o cancelación — genéricamente,
-  no como una lista de casos especiales que se puede volver a olvidar un
-  camino. Mismo bloqueo transaccional ya establecido para `total`.
+  **Disparador (corregido — decisión del Product Owner, agregar ítem a una
+  orden `servida` está permitido):** el recálculo se ejecuta después de
+  **cualquier** operación que pueda cambiar el resultado — envío a comanda,
+  transición de cocina, entrega, cancelación, **y también agregar un ítem
+  nuevo** — genéricamente, desde el mismo punto único ya construido para
+  las primeras cuatro, no como una lista de casos especiales que se puede
+  volver a olvidar un camino. Mismo bloqueo transaccional ya establecido
+  para `total`.
+  **Consecuencia explícita:** `servida` no es un estado final feliz que
+  solo se abandona por anulación — si se agrega un ítem nuevo a una orden
+  `servida` (ej. el cliente pide postre después de que ya le sirvieron
+  todo), la orden **vuelve a `en_preparacion`** automáticamente, porque
+  ahora existe un ítem en estado no terminal. Es el comportamiento
+  esperado de un restaurante real.
   Si una orden queda con todos sus ítems cancelados, no pasa a `servida`
   — permanece donde estaba, esperando un ítem nuevo o la anulación
   completa de la orden (Incremento 3).
@@ -536,7 +545,7 @@ decisión final del Product Owner:
   §G, reafirmado aquí sin cambios).
 - Los ítems cancelados **nunca se eliminan físicamente** — ya era el
   comportamiento por diseño (`estado = cancelado`, fila conservada con su
-  `cancellation_reason_id`), reafirmado explícitamente por esta decsisión,
+  `cancellation_reason_id`), reafirmado explícitamente por esta decisión,
   sin cambio de implementación necesario.
 
 **CODE-READY: SÍ.** No queda ninguna decisión de negocio pendiente para

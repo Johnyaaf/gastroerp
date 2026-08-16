@@ -658,6 +658,38 @@ async def test_orden_no_pasa_a_servida_si_queda_un_item_pendiente(db_session: As
 
 
 @pytest.mark.asyncio
+async def test_agregar_item_a_orden_servida_la_vuelve_a_en_preparacion(db_session: AsyncSession) -> None:
+    """06_MODULE_02_SPEC.md §E (v1.4, decisión del Product Owner post-
+    Incremento 3): agregar un ítem a una orden SERVIDA está permitido y la
+    hace volver a EN_PREPARACION automáticamente — servida no es un estado
+    final feliz que solo se abandona por anulación."""
+    company, location, roles, actor, order, item = await _company_with_order_and_item(db_session)
+    await use_cases.send_to_kitchen(db_session, actor, order.id, item.id)
+    await use_cases.update_kitchen_status(db_session, actor, order.id, item.id, "en_preparacion")
+    await use_cases.update_kitchen_status(db_session, actor, order.id, item.id, "listo")
+    await use_cases.deliver_item(db_session, actor, order.id, item.id)
+
+    await db_session.refresh(order)
+    assert order.estado_servicio == "servida"
+
+    category = await make_category(db_session, company, nombre="Postres")
+    product_postre = await make_product(db_session, company, category, precio_venta=Decimal("800"))
+
+    new_item = await use_cases.add_item(
+        db_session,
+        actor,
+        order.id,
+        CreateOrderItemInput(
+            client_request_id=uuid.uuid4(), product_id=product_postre.id, cantidad=Decimal("1")
+        ),
+    )
+
+    await db_session.refresh(order)
+    assert order.estado_servicio == "en_preparacion"
+    assert new_item.estado == "nuevo"
+
+
+@pytest.mark.asyncio
 async def test_cancelar_el_ultimo_item_pendiente_dispara_servida(db_session: AsyncSession) -> None:
     """06_MODULE_02_SPEC.md §K (v1.3): 'orden con dos ítems, uno ya
     ENTREGADO y otro NUEVO; se cancela el NUEVO (el único no entregado que
