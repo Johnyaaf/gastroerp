@@ -1,7 +1,7 @@
 # GastroERP — Arquitectura
 
-**Versión:** 0.1 — Fase 0
-**Depende de:** 01_PRODUCT_REQUIREMENTS.md (validado)
+**Versión:** 0.5 — excepción de paginación para catálogos de sistema fijos
+**Depende de:** 01_PRODUCT_REQUIREMENTS.md v0.2
 
 ---
 
@@ -159,15 +159,32 @@ escalar horizontalmente el servicio de WebSockets por local en el futuro SaaS.
 ### 1.6 Auditoría
 
 Tabla `audit_logs` transversal (no una tabla de auditoría por módulo), con
-`tenant_id, usuario_id, fecha, accion, modulo, entidad, entidad_id,
-valor_anterior (JSONB), valor_nuevo (JSONB), ip`. Se implementa como un
-decorador/middleware de aplicación en la capa `application/`, no como trigger
-de base de datos, para poder registrar también el "por qué" (motivo) que un
-trigger SQL no puede capturar fácilmente desde el contexto de negocio.
+`company_id, usuario_id, fecha, accion, modulo, entidad, entidad_id,
+valor_anterior (JSONB), valor_nuevo (JSONB), ip, request_id`. Se implementa
+como un decorador/middleware de aplicación en la capa `application/`, no como
+trigger de base de datos, para poder registrar también el "por qué" (motivo)
+que un trigger SQL no puede capturar fácilmente desde el contexto de negocio.
+**Regla explícita (auditoría Code-Ready):** `password_hash` y cualquier
+secreto o token nunca se incluyen en `valor_anterior`/`valor_nuevo`, aunque la
+entidad completa se haya modificado — se excluyen explícitamente del snapshot
+antes de auditar.
 
-Combinado con soft delete (`eliminado_en`, `eliminado_por`) en todas las
-entidades donde la eliminación física está prohibida por regla de negocio
-(ventas, movimientos de inventario, recetas, usuarios).
+**Corregido en auditoría Code-Ready — mecanismo real de desactivación:** el
+texto anterior de esta sección prometía columnas `eliminado_en/eliminado_por`
+que **ninguna tabla real llegó a implementar**. El mecanismo real, ya
+consistente en 03_DATABASE.md, es:
+- Entidades maestras (empresa, local, usuario, categoría, producto, mesa,
+  estación, medio de pago, etc.): campo `activo BOOLEAN`. Desactivar es
+  `activo = false`; no existe columna `deleted_at` en estas tablas.
+- Entidades transaccionales con su propio ciclo de vida (ej. `orders`): campos
+  de estado específicos del dominio (`anulada_en`, `anulada_por`,
+  `motivo_anulacion`), no un campo genérico de borrado.
+- `inventory_movements`: insert-only, sin ningún concepto de borrado ni
+  desactivación — una corrección es un movimiento nuevo de reversa.
+- `recipes`: versionado (`vigente_desde`/`vigente_hasta`), no borrado.
+- No existe una columna `deleted_at` genérica en ningún lugar del esquema.
+  Si en el futuro una entidad concreta la necesita, se agrega explícitamente
+  a esa tabla, no se asume como convención transversal.
 
 ### 1.7 Offline / resiliencia del POS (pendiente de tu validación)
 
@@ -211,15 +228,85 @@ técnica que lo contradiga a la luz de la investigación:
 
 ## 3. Seguridad
 
-- JWT con claims: `sub, email, tenant_id, local_id(es), rol, permisos`.
+- JWT (access token) con claims: `sub (user_id), email, company_id, location_ids
+  (array), role_id`. **Corregido en auditoría de clientes móviles:** el diseño
+  anterior incluía `permissions (array de códigos)` embebido en el token. Se
+  saca por dos razones concretas: (1) con el catálogo de permisos creciendo a
+  medida que se agreguen módulos, ese array crece en cada request — malo para
+  redes Wi-Fi de restaurante y teléfonos económicos (punto 15 de la auditoría
+  de clientes móviles); (2) si un ADMIN edita la matriz de permisos de un rol
+  (pantalla D.5), los tokens ya emitidos con el array viejo seguirían operando
+  con permisos obsoletos hasta su expiración — un bug de consistencia real, no
+  solo de tamaño. La verificación de permisos se resuelve en `application/` en
+  cada request, consultando `role_permissions` a partir del `role_id` del
+  JWT (cacheable en memoria de proceso con TTL corto si el volumen lo
+  justifica más adelante — no se implementa cache todavía, no hace falta con
+  un restaurante).
+- **Aislamiento multi-tenant obligatorio (nuevo, auditoría Code-Ready):** todo
+  caso de uso en `application/` recibe `company_id` como parámetro obligatorio
+  (extraído del JWT, nunca del body/query del request) y lo aplica como filtro
+  explícito en cada query. Si un recurso solicitado pertenece a otra empresa,
+  la respuesta es **404**, nunca 403 — un 403 confirma que el recurso existe en
+  otro tenant, lo cual ya es una fuga de información.
+- **Autorización por local (nueva, cierre de decisiones P.3/P.5):** además del
+  filtro por `company_id`, todo caso de uso sobre un recurso con `location_id`
+  (locations, tables, kitchen_stations, payment_methods, pos_terminals, y la
+  gestión de usuarios de un local) valida que el usuario autenticado esté
+  autorizado en ese local vía `user_locations` — excepto ADMIN, que por diseño
+  de rol tiene acceso a todos los locales de su empresa sin depender de filas
+  en `user_locations`. Esta verificación vive en `application/`, nunca
+  solamente en el frontend. Un usuario sin autorización en el local solicitado
+  recibe 404, con la misma lógica de no confirmar existencia que la regla de
+  aislamiento por empresa.
+- **RBAC y multi-tenancy (corrección de diseño, ver 03_DATABASE.md §2):** la
+  tabla `roles` pasa a tener `company_id FK` — cada empresa tiene su propia
+  copia de los 6 roles del sistema. Esto corrige un problema real encontrado en
+  la auditoría: con `roles` global (sin `company_id`), el ADMIN de una empresa
+  editando la matriz de permisos de GERENTE modificaría ese rol para **todas**
+  las empresas del sistema. `permissions` (el catálogo de capacidades del
+  sistema, ej. `products.create`) sí permanece global, porque representa
+  funcionalidad fija del código, no configuración de negocio.
+- El rol ADMIN nunca es editable (regla de producto, 04_MODULE_01_SPEC §D.5),
+  pero esto **no es un bypass hardcodeado** en el código de autorización: en el
+  seed de cada empresa, el rol ADMIN recibe todos los permisos existentes vía
+  filas reales en `role_permissions`. Lo único hardcodeado es el rechazo del
+  endpoint `PATCH /roles/{id}/permissions` cuando el rol es ADMIN — la
+  verificación de permisos en sí sigue pasando siempre por la tabla, nunca por
+  un `if rol == "ADMIN": permitir todo` disperso en otros endpoints.
+- **Regla de sincronización a futuro (nueva, cierre P.3/P.5):** cuando un
+  módulo posterior (POS, Caja, Cocina/KDS, Inventario, etc.) agregue códigos
+  de permiso nuevos a la tabla global `permissions`, la migración de ese
+  módulo debe incluir un paso que inserte, para **cada empresa existente**,
+  una fila en `role_permissions` otorgando ese permiso nuevo al rol ADMIN de
+  esa empresa. Así ADMIN conserva "todos los permisos" como invariante real
+  en la base de datos, no como lógica especial en el código.
 - Hashing de contraseñas: bcrypt.
-- RBAC con permisos configurables por rol (tabla `permissions` +
-  `role_permissions`, no permisos hardcodeados en el código, para que un
-  ADMIN pueda ajustar la matriz sin deploy).
 - Rate limiting básico en endpoints de autenticación.
 - Todas las acciones sensibles (sección 6 de 01_PRODUCT_REQUIREMENTS) pasan
   por verificación de permiso explícita en `application/`, no solo en el
   frontend.
+
+### 3.1 Sesión, expiración y revocación (nuevo, auditoría Code-Ready)
+
+Esto no estaba definido y era exactamente el tipo de comportamiento que Codex
+tendría que haber adivinado:
+
+- **Access token:** JWT, expira en 60 minutos (`JWT_ACCESS_TOKEN_EXPIRE_MINUTES`,
+  ya definido en `core/config.py`). Se valida `users.activo = true` en el
+  momento de emitirlo (login o refresh), **no en cada request** — verificar en
+  cada request requeriría una consulta a base de datos por petición, lo cual
+  se descarta para el MVP por costo/beneficio.
+- **Consecuencia aceptada explícitamente (no oculta):** si un ADMIN desactiva
+  a un usuario, ese usuario conserva acceso con su access token vigente hasta
+  un máximo de 60 minutos. Es un riesgo aceptado y acotado por el TTL corto,
+  no un descuido. `FUTURE_FEATURE`: lista de revocación de tokens si el
+  restaurante real reporta que este margen es inaceptable.
+- **Refresh token:** JWT separado, con claim `type: refresh`, expira en 7 días.
+  Se re-valida `users.activo` al usarlo. No se persiste server-side en el MVP
+  (stateless) — la única forma de revocar todos los refresh tokens a la vez es
+  rotar `JWT_SECRET_KEY`, lo cual desloguea a todos los usuarios. Aceptable
+  para el tamaño de equipo del restaurante real; se documenta como límite
+  conocido, no como decisión ideal.
 
 ---
 
@@ -238,11 +325,132 @@ técnica que lo contradiga a la luz de la investigación:
 
 ---
 
-## 5. Próximos pasos
+## 5. Preparación para múltiples tipos de cliente (nueva, auditoría de
+clientes móviles — sin construir ningún cliente todavía)
 
-1. Validar la decisión de multi-tenancy (sección 1.1) — es la que más cuesta
-   revertir.
-2. Validar o ajustar la decisión de offline (sección 1.7).
-3. Confirmar disponibilidad de Docker en el entorno real del restaurante.
-4. Con estos tres puntos resueltos, se pasa a `03_DATABASE.md` (ya incluido) y
-   luego recién se habilita el inicio de Fase 1 ejecutable.
+GastroERP debe eventualmente atenderse desde PC administrativo, POS, teléfono
+Android del garzón (incluyendo una futura PWA), tablet y pantalla KDS, todos
+contra el mismo backend. Esta sección deja registradas las decisiones que
+evitan un rediseño cuando eso ocurra, sin implementar ninguno de esos clientes
+ahora.
+
+### 5.1 CORS (decisión nueva — no existía ninguna política definida)
+
+El backend debe aceptar peticiones desde orígenes distintos (la futura PWA del
+garzón no compartirá origen con el panel administrativo). Decisión: la lista
+de orígenes permitidos se configura vía variable de entorno
+(`ALLOWED_ORIGINS`, lista separada por comas), nunca wildcard `*` en
+producción — un wildcard con credenciales (JWT en headers) es una superficie
+de riesgo innecesaria. Se aplica con `CORSMiddleware` de FastAPI cuando se
+implemente el primer cliente que lo requiera; queda documentado aquí para que
+esa implementación no sea una sorpresa de última hora.
+
+### 5.2 Concurrencia sobre agregados compartidos (generalización de un
+principio ya existente, no una funcionalidad nueva)
+
+El principio de bloqueo transaccional que ya existía para `inventory_movements`
+(§1.4: `SELECT ... FOR UPDATE` sobre la fila del insumo) se generaliza como
+regla de arquitectura, aplicable cuando se construyan los módulos
+correspondientes: cualquier escritura sobre un agregado que puede recibir
+modificaciones concurrentes desde dispositivos distintos (ej. dos garzones
+agregando ítems a la misma `order`, o un cierre de caja mientras se agrega un
+pago) debe bloquear la fila del agregado (`SELECT ... FOR UPDATE`) dentro de
+la misma transacción, no confiar en que las requests lleguen en orden. Ejemplo
+concreto ya anticipable: "abrir" una mesa (`tables.estado: libre → ocupada`)
+debe implementarse como un `UPDATE ... WHERE estado = 'libre'` condicional, de
+forma que si dos garzones intentan abrir la misma mesa simultáneamente desde
+dos teléfonos, el segundo recibe un error explícito de conflicto en vez de
+sobrescribir silenciosamente al primero. No se implementa ahora — no hay
+módulo POS todavía — pero queda como regla de diseño obligatoria para cuando
+se construya.
+
+### 5.3 Paginación en endpoints de listado (convención, aplica desde el
+Módulo 01)
+
+Todo endpoint `GET` que devuelve una colección (`GET /products`,
+`GET /categories`, `GET /users`, etc., ya listados en 04_MODULE_01_SPEC §G)
+debe soportar `limit`/`offset` con un `limit` por defecto razonable (ej. 50),
+desde el Módulo 01 — no se agrega después. Un teléfono Android económico en
+Wi-Fi de restaurante no debe recibir un catálogo completo sin paginar en una
+sola respuesta. Esto no cambia el alcance del Módulo 01 (los endpoints ya
+estaban planeados), solo fija su forma desde el primer momento.
+
+**Excepción formal (nueva, cierre post-Bloque 3 de frontend):**
+catálogos de sistema de **cardinalidad fija y pequeña, sembrados por
+migración, no editables por el restaurante** — hoy solo `cancellation_reasons`
+(4 filas fijas, ver 03_DATABASE.md §7) — quedan exentos de paginar. Paginar
+una colección que nunca va a crecer no protege nada; es trabajo sin
+beneficio real. Si en el futuro un catálogo de este tipo dejara de ser fijo
+(ej. se vuelve editable por el restaurante), pierde la excepción y pasa a
+requerir `limit`/`offset` como el resto.
+
+### 5.4 Decisiones ya existentes que resultan compatibles sin cambios
+(confirmación, no corrección)
+
+- **Multi-sesión por diseño:** el JWT es stateless y no hay enforcement de
+  "una sola sesión activa" en ningún documento. Un mismo usuario puede tener
+  tokens válidos simultáneos desde PC, teléfono y tablet sin conflicto. Se
+  deja congelado como decisión explícita (ver sección 6) para que Codex no
+  agregue lógica de sesión única sin que se pida.
+- **Idempotencia ya cubierta:** `client_request_id UUID` en `orders` y
+  `order_items` (03_DATABASE.md §4) ya resuelve el caso de un teléfono que
+  reintenta el envío de un pedido tras perder la respuesta de red — el
+  backend debe devolver el recurso ya creado, no duplicarlo (ya documentado
+  en 01_PRODUCT_REQUIREMENTS §1.2.1). Sirve igual para uno o cien teléfonos
+  enviando pedidos en paralelo.
+- **Offline-first futuro sin rediseño de `orders`/`order_items`:** ambas
+  tablas usan UUID como PK (no autoincremental), lo que permite que un
+  cliente genere el ID localmente antes de saber si hay conexión — requisito
+  técnico base de cualquier sincronización offline-first futura. Ya está así
+  en el diseño actual, no requiere cambio.
+- **Identificación de dispositivos/sesiones (punto 13):** no existe hoy
+  (JWT stateless, sin tabla de sesiones). Confirmado que agregarla más
+  adelante (ej. tabla `refresh_tokens` o `sessions` para poder revocar un
+  dispositivo específico) es un cambio **aditivo** — una tabla nueva y un
+  ajuste al flujo de refresh — no un rediseño del núcleo del dominio
+  (`orders`, `products`, etc.). No se construye ahora porque no hay necesidad
+  real todavía.
+- **Tiempo real aditivo (puntos 8 y 9):** los canales WebSocket ya descritos
+  en §1.5 son una capa de notificación sobre el mismo modelo REST, no un
+  reemplazo. Cambiar de WebSockets a SSE o a polling en el futuro no toca
+  `domain/`, `application/` ni el esquema de base de datos — son consumidores
+  adicionales de los mismos casos de uso. Confirmado sin cambios.
+- **Permisos verificados en backend (punto 14):** ya es una regla dura
+  transversal (§3), independiente del tipo de cliente que origine el
+  request. Confirmado sin cambios.
+
+---
+
+## 6. Decisiones congeladas para clientes futuros (no contradecir sin
+volver a abrir esta sección)
+
+1. Multi-sesión permitida por diseño; no se implementa "sesión única".
+2. CORS configurado por whitelist vía variable de entorno, nunca wildcard en
+   producción.
+3. JWT no embebe permisos, solo `role_id`; los permisos se resuelven server-side
+   por request contra `role_permissions`.
+4. Todo endpoint de listado del Módulo 01 en adelante soporta `limit`/`offset`.
+5. Cualquier escritura concurrente sobre un agregado compartido (mesa, orden,
+   caja) usa `SELECT ... FOR UPDATE` o `UPDATE ... WHERE estado = X`
+   condicional — nunca "leer, decidir en memoria, escribir" sin bloqueo.
+6. `orders`/`order_items` mantienen PK tipo UUID generable por el cliente,
+   habilitando offline-first futuro sin migración de esquema.
+7. WebSockets/SSE/polling son capas aditivas sobre los mismos casos de uso de
+   `application/`, nunca la fuente de verdad de una operación de escritura.
+
+---
+
+## 7. Estado de las decisiones estructurales (Fase 0, referencia histórica)
+
+1. **Multi-tenancy (§1.1):** decisión tomada — esquema compartido con
+   `company_id` explícito por tabla. RLS como red de seguridad de base de
+   datos sigue siendo deuda técnica explícita, no bloqueante para el Módulo 01
+   (un solo tenant real hoy), pero obligatoria antes de aceptar el segundo
+   restaurante real.
+2. **Offline (§1.7):** resuelto para el MVP — solo detección de desconexión +
+   `client_request_id` para idempotencia (ver 03_DATABASE.md `orders` /
+   `order_items`). Cola offline completa queda en `FUTURE_FEATURE`.
+3. **Docker:** resuelto — sin Docker, PostgreSQL instalado directo en el
+   sistema operativo (§2).
+4. **Aislamiento de RBAC entre tenants (§3):** resuelto en esta auditoría —
+   `roles` pasa a ser `company_id`-scoped (ver 03_DATABASE.md §2).
