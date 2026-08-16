@@ -22,6 +22,7 @@ import type {
   PosTerminalResponse,
   ProductResponse,
   RoleResponse,
+  TableResponse,
   UserResponse,
 } from './types'
 
@@ -162,6 +163,44 @@ export const activateCategory = (id: string): Promise<CategoryResponse> =>
 
 export const listProducts = (params?: ListParams): Promise<Page<ProductResponse>> =>
   apiRequest(withQuery('/products', params))
+
+export interface ListTablesParams extends ListParams {
+  location_id?: string
+}
+
+export const listTables = (params?: ListTablesParams): Promise<Page<TableResponse>> =>
+  apiRequest(withQuery('/tables', params))
+
+export interface CreateTablePayload {
+  location_id: string
+  numero: number
+  capacidad: number
+  nombre?: string | null
+  zona?: string | null
+  posicion_x?: number | null
+  posicion_y?: number | null
+}
+
+export interface UpdateTablePayload {
+  numero?: number
+  capacidad?: number
+  nombre?: string | null
+  zona?: string | null
+  posicion_x?: number | null
+  posicion_y?: number | null
+}
+
+export const createTable = (payload: CreateTablePayload): Promise<TableResponse> =>
+  apiRequest('/tables', { method: 'POST', body: payload })
+
+export const updateTable = (id: string, payload: UpdateTablePayload): Promise<TableResponse> =>
+  apiRequest(`/tables/${id}`, { method: 'PATCH', body: payload })
+
+export const deactivateTable = (id: string): Promise<TableResponse> =>
+  apiRequest(`/tables/${id}/deactivate`, { method: 'POST' })
+
+export const activateTable = (id: string): Promise<TableResponse> =>
+  apiRequest(`/tables/${id}/activate`, { method: 'POST' })
 
 export interface ListKitchenStationsParams extends ListParams {
   location_id?: string

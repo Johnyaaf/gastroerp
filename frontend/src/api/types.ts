@@ -117,6 +117,8 @@ export interface TableResponse {
   nombre: string | null;
   zona: string | null;
   capacidad: number;
+  posicion_x: string | null;
+  posicion_y: string | null;
   estado: string;
   activo: boolean;
 }

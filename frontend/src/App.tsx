@@ -16,6 +16,7 @@ import { EstacionesPage } from '@/pages/EstacionesPage'
 import { MediosDePagoPage } from '@/pages/MediosDePagoPage'
 import { TerminalesPage } from '@/pages/TerminalesPage'
 import { MotivosCancelacionPage } from '@/pages/MotivosCancelacionPage'
+import { MesasPage } from '@/pages/MesasPage'
 import { ForbiddenPage } from '@/pages/ForbiddenPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
 
@@ -114,6 +115,14 @@ export default function App() {
               element={
                 <PermissionRoute permission="pos_terminals.view">
                   <TerminalesPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="mesas"
+              element={
+                <PermissionRoute permission="tables.view">
+                  <MesasPage />
                 </PermissionRoute>
               }
             />

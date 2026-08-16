@@ -4,6 +4,7 @@ import {
   ChefHat,
   CreditCard,
   LayoutDashboard,
+  LayoutGrid,
   MapPin,
   ShieldCheck,
   Tags,
@@ -16,9 +17,8 @@ import {
  * Navegación del sidebar. Se amplía a medida que se construyen las
  * pantallas de 04_MODULE_01_SPEC.md §D, no antes (Bloque 1: Empresa y
  * Locales; Bloque 2: Usuarios y Roles/permisos; Bloque 3: Categorías,
- * Estaciones, Medios de pago, Terminales, Motivos de cancelación; el resto
- * del grupo "Configuración" de 05_FRONTEND_MODULE_01_SPEC.md §1 — Mesas,
- * Productos — llega en incrementos futuros).
+ * Estaciones, Medios de pago, Terminales, Motivos de cancelación; Bloque 4:
+ * Mesas; Productos — el último bloque — llega en un incremento futuro).
  */
 export interface NavItem {
   label: string
@@ -34,6 +34,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: 'Estaciones de cocina', to: '/estaciones', icon: ChefHat, permission: 'kitchen_stations.view' },
   { label: 'Medios de pago', to: '/medios-de-pago', icon: Wallet, permission: 'payment_methods.view' },
   { label: 'Terminales POS', to: '/terminales', icon: CreditCard, permission: 'pos_terminals.view' },
+  { label: 'Mesas', to: '/mesas', icon: LayoutGrid, permission: 'tables.view' },
   { label: 'Motivos de cancelación', to: '/motivos-cancelacion', icon: Ban },
   { label: 'Empresa', to: '/empresa', icon: Building2, permission: 'company.manage' },
   { label: 'Locales', to: '/locales', icon: MapPin, permission: 'locations.view' },
