@@ -2,14 +2,16 @@
 
 import uuid
 
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from gastroerp.application.auth.context import AuthContext
 from gastroerp.domain.audit.models import AuditLog
-from gastroerp.domain.errors import ForbiddenError, NotFoundError
+from gastroerp.domain.errors import ForbiddenError, NotFoundError, ValidationError
 from gastroerp.domain.locations.models import Location
 from gastroerp.domain.modifier_groups.models import Modifier, ModifierGroup
 from gastroerp.domain.orders.models import Order, OrderItem
+from gastroerp.domain.products.models import ProductModifier
 
 
 async def get_location_in_scope(
@@ -59,6 +61,42 @@ async def get_modifier_in_company(
     if group is None or group.company_id != actor.company_id:
         raise NotFoundError("Modificador no encontrado")
     return modifier
+
+
+async def assert_modifier_associated_with_product(
+    session: AsyncSession,
+    modifier: Modifier,
+    product_id: uuid.UUID,
+    product_variant_id: uuid.UUID | None,
+) -> None:
+    """
+    Corrección post-Incremento 1 (06_MODULE_02_SPEC.md §F, §D): no basta con
+    que el modificador exista y sea de la misma empresa — debe estar
+    realmente asociado al producto (o a la variante específica) del ítem vía
+    `product_modifiers`, igual que ya exige la pantalla de Producto del
+    Módulo 01. Una asociación con `product_variant_id IS NULL` aplica al
+    producto base y a todas sus variantes sin asociación propia.
+    """
+    filters = [
+        ProductModifier.product_id == product_id,
+        ProductModifier.modifier_group_id == modifier.modifier_group_id,
+    ]
+    if product_variant_id is not None:
+        filters.append(
+            or_(
+                ProductModifier.product_variant_id.is_(None),
+                ProductModifier.product_variant_id == product_variant_id,
+            )
+        )
+    else:
+        filters.append(ProductModifier.product_variant_id.is_(None))
+
+    stmt = select(ProductModifier.id).where(*filters).limit(1)
+    exists = (await session.execute(stmt)).scalar_one_or_none()
+    if exists is None:
+        raise ValidationError(
+            "El modificador no está asociado a este producto"
+        )
 
 
 async def write_order_audit(

@@ -7,11 +7,11 @@ fuera de alcance) — se guarda como UUID simple, sin ForeignKeyConstraint
 todavía, mismo patrón ya usado en `product_variants.recipe_id`. Siempre queda
 `NULL` en este módulo (decisión de la auditoría §3/§10).
 
-`order_item_modifiers` no lleva una columna de precio propia (a diferencia de
-`order_items.precio_unitario`, que sí se copia al crear) — decisión explícita
-de la spec ("sin cambios respecto al diseño original"). El total de la orden
-se recalcula uniendo contra el precio ACTUAL de `modifiers.precio_adicional`,
-no un histórico — ver `application/orders/use_cases.py`.
+`order_item_modifiers.precio_adicional` se copia de `modifiers.precio_adicional`
+al agregar el modificador, nunca se recalcula desde el catálogo vigente —
+mismo principio de precio histórico fijo que `order_items.precio_unitario`
+(corrección de spec post-Incremento 1: la versión original no tenía esta
+columna, un gap real detectado al cerrar ese incremento).
 
 `order_daily_counters` es la única tabla del esquema con clave primaria
 compuesta (no UUID) — es un contador técnico, no una entidad de negocio con
@@ -135,6 +135,11 @@ class OrderItemModifier(Base):
     modifier_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("modifiers.id"), nullable=False, index=True
     )
+    # Copiado de modifiers.precio_adicional al agregar el modificador, nunca
+    # recalculado desde el catálogo vigente (06_MODULE_02_SPEC.md §D,
+    # corrección post-Incremento 1: mismo principio de precio histórico fijo
+    # que ya aplicaba a order_items.precio_unitario).
+    precio_adicional: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False

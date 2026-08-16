@@ -1,11 +1,8 @@
 """
 Tests de RBAC de órdenes (06_MODULE_02_SPEC.md §G, §L "Permisos"): un test
-positivo y uno negativo por cada uno de los 7 códigos. Los 3 códigos que
-todavía no tienen caso de uso en este incremento
-(`order_items.update_kitchen_status`, `order_items.deliver`,
-`order_items.cancel_in_progress`) solo se verifican sembrados en el catálogo
-y correctamente asignados por rol — sus casos de uso llegan en el
-Incremento 2.
+positivo y uno negativo por cada uno de los 7 códigos. `orders.cancel` sigue
+sin caso de uso (Incremento 3, anulación de orden completa) — se verifica
+solo a nivel de preset, es lo único observable en este incremento.
 """
 
 import uuid
@@ -263,6 +260,243 @@ async def test_order_items_manage_negativo_cocina_no_puede_cancelar(
         headers=auth_header_for(cocina),
     )
     assert response.status_code == 403
+
+
+async def _order_with_item_sent_to_kitchen(client: AsyncClient, headers: dict, location, product) -> dict:
+    response = await client.post(
+        "/api/v1/orders",
+        json={
+            "client_request_id": str(uuid.uuid4()),
+            "location_id": str(location.id),
+            "tipo": "mostrador",
+            "items": [
+                {"client_request_id": str(uuid.uuid4()), "product_id": str(product.id), "cantidad": "1"}
+            ],
+        },
+        headers=headers,
+    )
+    order = response.json()
+    item_id = order["items"][0]["id"]
+    await client.post(f"/api/v1/orders/{order['id']}/items/{item_id}/send-to-kitchen", headers=headers)
+    return order
+
+
+@pytest.mark.asyncio
+async def test_order_items_update_kitchen_status_positivo_cocina(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    cocina, _ = await make_user(db_session, company, roles["COCINA"], [location])
+
+    order = await _order_with_item_sent_to_kitchen(client, auth_header_for(admin), location, product)
+    item_id = order["items"][0]["id"]
+
+    response = await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "en_preparacion"},
+        headers=auth_header_for(cocina),
+    )
+    assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_order_items_update_kitchen_status_negativo_garzon(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    garzon, _ = await make_user(db_session, company, roles["GARZON"], [location])
+
+    order = await _order_with_item_sent_to_kitchen(client, auth_header_for(admin), location, product)
+    item_id = order["items"][0]["id"]
+
+    response = await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "en_preparacion"},
+        headers=auth_header_for(garzon),
+    )
+    assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_order_items_deliver_positivo_garzon(client: AsyncClient, db_session: AsyncSession) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    garzon, _ = await make_user(db_session, company, roles["GARZON"], [location])
+
+    order = await _order_with_item_sent_to_kitchen(client, auth_header_for(admin), location, product)
+    item_id = order["items"][0]["id"]
+    await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "en_preparacion"},
+        headers=auth_header_for(admin),
+    )
+    await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "listo"},
+        headers=auth_header_for(admin),
+    )
+
+    response = await client.post(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/deliver", headers=auth_header_for(garzon)
+    )
+    assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_order_items_deliver_negativo_cocina(client: AsyncClient, db_session: AsyncSession) -> None:
+    """Criterio de aceptación explícito de §K: COCINA no tiene
+    order_items.deliver, ni siquiera con el ítem en LISTO."""
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    cocina, _ = await make_user(db_session, company, roles["COCINA"], [location])
+
+    order = await _order_with_item_sent_to_kitchen(client, auth_header_for(admin), location, product)
+    item_id = order["items"][0]["id"]
+    await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "en_preparacion"},
+        headers=auth_header_for(admin),
+    )
+    await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "listo"},
+        headers=auth_header_for(admin),
+    )
+
+    response = await client.post(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/deliver", headers=auth_header_for(cocina)
+    )
+    assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_order_items_cancel_in_progress_positivo_admin(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+
+    order = await _order_with_item_sent_to_kitchen(client, auth_header_for(admin), location, product)
+    item_id = order["items"][0]["id"]
+    await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "en_preparacion"},
+        headers=auth_header_for(admin),
+    )
+
+    response = await client.post(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/cancel",
+        json={"cancellation_reason_id": str(reason.id)},
+        headers=auth_header_for(admin),
+    )
+    assert response.status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_order_items_cancel_in_progress_negativo_cajero(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    cajero, _ = await make_user(db_session, company, roles["CAJERO"], [location])
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+
+    order = await _order_with_item_sent_to_kitchen(client, auth_header_for(admin), location, product)
+    item_id = order["items"][0]["id"]
+    await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "en_preparacion"},
+        headers=auth_header_for(admin),
+    )
+
+    response = await client.post(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/cancel",
+        json={"cancellation_reason_id": str(reason.id)},
+        headers=auth_header_for(cajero),
+    )
+    assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "role_code,expected_status",
+    [
+        ("ADMIN", 409),
+        ("GERENTE", 409),
+        ("CAJERO", 409),
+        ("GARZON", 409),
+        ("COCINA", 403),
+    ],
+)
+async def test_cancelar_desde_entregado_rechazado_para_todos_los_roles(
+    client: AsyncClient, db_session: AsyncSession, role_code: str, expected_status: int
+) -> None:
+    """Criterio de aceptación explícito de §K: cancelar desde ENTREGADO se
+    rechaza para TODOS los roles, incluido ADMIN — no es una cuestión de
+    permiso, es una transición inexistente en este módulo. Los roles que sí
+    llegan al caso de uso (tienen order_items.manage o cancel_in_progress)
+    reciben 409 (conflicto de estado, no de permiso); COCINA, que no tiene
+    ninguno de los dos, sigue recibiendo 403 en la puerta de entrada de la
+    ruta — nunca llega a evaluar el estado del ítem."""
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    actor_user, _ = await make_user(db_session, company, roles[role_code], [location])
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+
+    order = await _order_with_item_sent_to_kitchen(client, auth_header_for(admin), location, product)
+    item_id = order["items"][0]["id"]
+    await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "en_preparacion"},
+        headers=auth_header_for(admin),
+    )
+    await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "listo"},
+        headers=auth_header_for(admin),
+    )
+    await client.post(f"/api/v1/orders/{order['id']}/items/{item_id}/deliver", headers=auth_header_for(admin))
+
+    response = await client.post(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/cancel",
+        json={"cancellation_reason_id": str(reason.id)},
+        headers=auth_header_for(actor_user),
+    )
+    assert response.status_code == expected_status
 
 
 @pytest.mark.asyncio

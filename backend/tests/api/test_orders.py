@@ -116,6 +116,7 @@ async def test_crear_orden_con_items_y_modificadores(client: AsyncClient, db_ses
     from decimal import Decimal
 
     from gastroerp.domain.modifier_groups.models import Modifier, ModifierGroup
+    from gastroerp.domain.products.models import ProductModifier
 
     company = await make_company(db_session)
     location = await make_location(db_session, company)
@@ -136,6 +137,11 @@ async def test_crear_orden_con_items_y_modificadores(client: AsyncClient, db_ses
         id=uuid.uuid4(), modifier_group_id=group.id, nombre="Extra queso", precio_adicional=Decimal("300")
     )
     db_session.add(modifier)
+    db_session.add(
+        ProductModifier(
+            id=uuid.uuid4(), product_id=product.id, product_variant_id=None, modifier_group_id=group.id
+        )
+    )
     await db_session.flush()
 
     roles = await seed_company(db_session, company)
@@ -163,7 +169,9 @@ async def test_crear_orden_con_items_y_modificadores(client: AsyncClient, db_ses
     body = response.json()
     assert body["total"] == "2300.00"
     assert len(body["items"]) == 1
-    assert body["items"][0]["modifier_ids"] == [str(modifier.id)]
+    assert body["items"][0]["modifiers"] == [
+        {"modifier_id": str(modifier.id), "precio_adicional": "300.00"}
+    ]
 
 
 @pytest.mark.asyncio
@@ -336,3 +344,261 @@ async def test_listar_ordenes_filtra_por_estado_y_local(client: AsyncClient, db_
     body = response.json()
     assert body["total"] == 1
     assert body["items"][0]["location_id"] == str(location_1.id)
+
+
+# --------------------------------------------------------------------------
+# Incremento 2: envío a comanda, estados de cocina, entrega, cancelación
+# escalonada (06_MODULE_02_SPEC.md §H, §J).
+# --------------------------------------------------------------------------
+
+
+async def _create_order_with_item(client: AsyncClient, headers: dict, location_id: str, product_id: str) -> dict:
+    response = await client.post(
+        "/api/v1/orders",
+        json={
+            "client_request_id": str(uuid.uuid4()),
+            "location_id": location_id,
+            "tipo": "mostrador",
+            "items": [
+                {"client_request_id": str(uuid.uuid4()), "product_id": product_id, "cantidad": "1"}
+            ],
+        },
+        headers=headers,
+    )
+    assert response.status_code == 201
+    return response.json()
+
+
+@pytest.mark.asyncio
+async def test_send_to_kitchen_transiciona_a_recibido(client: AsyncClient, db_session: AsyncSession) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    headers = auth_header_for(admin)
+
+    order = await _create_order_with_item(client, headers, str(location.id), str(product.id))
+    item_id = order["items"][0]["id"]
+
+    response = await client.post(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/send-to-kitchen", headers=headers
+    )
+    assert response.status_code == 200
+    assert response.json()["estado"] == "recibido"
+
+    order_response = await client.get(f"/api/v1/orders/{order['id']}", headers=headers)
+    assert order_response.json()["estado_servicio"] == "en_preparacion"
+
+
+@pytest.mark.asyncio
+async def test_send_to_kitchen_dos_veces_da_409(client: AsyncClient, db_session: AsyncSession) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    headers = auth_header_for(admin)
+
+    order = await _create_order_with_item(client, headers, str(location.id), str(product.id))
+    item_id = order["items"][0]["id"]
+    await client.post(f"/api/v1/orders/{order['id']}/items/{item_id}/send-to-kitchen", headers=headers)
+
+    response = await client.post(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/send-to-kitchen", headers=headers
+    )
+    assert response.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_kitchen_status_avanza_hasta_listo(client: AsyncClient, db_session: AsyncSession) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    headers = auth_header_for(admin)
+
+    order = await _create_order_with_item(client, headers, str(location.id), str(product.id))
+    item_id = order["items"][0]["id"]
+    await client.post(f"/api/v1/orders/{order['id']}/items/{item_id}/send-to-kitchen", headers=headers)
+
+    en_preparacion = await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "en_preparacion"},
+        headers=headers,
+    )
+    assert en_preparacion.status_code == 200
+    assert en_preparacion.json()["estado"] == "en_preparacion"
+
+    listo = await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "listo"},
+        headers=headers,
+    )
+    assert listo.status_code == 200
+    assert listo.json()["estado"] == "listo"
+
+
+@pytest.mark.asyncio
+async def test_kitchen_status_salto_no_adyacente_da_409(client: AsyncClient, db_session: AsyncSession) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    headers = auth_header_for(admin)
+
+    order = await _create_order_with_item(client, headers, str(location.id), str(product.id))
+    item_id = order["items"][0]["id"]
+    # El ítem sigue en 'nuevo' — nunca se envió a comanda.
+
+    response = await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "listo"},
+        headers=headers,
+    )
+    assert response.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_kitchen_status_valor_invalido_da_422(client: AsyncClient, db_session: AsyncSession) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    headers = auth_header_for(admin)
+
+    order = await _create_order_with_item(client, headers, str(location.id), str(product.id))
+    item_id = order["items"][0]["id"]
+
+    response = await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "entregado"},
+        headers=headers,
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_deliver_transiciona_a_entregado_y_orden_a_servida(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    headers = auth_header_for(admin)
+
+    order = await _create_order_with_item(client, headers, str(location.id), str(product.id))
+    item_id = order["items"][0]["id"]
+    await client.post(f"/api/v1/orders/{order['id']}/items/{item_id}/send-to-kitchen", headers=headers)
+    await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "en_preparacion"},
+        headers=headers,
+    )
+    await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "listo"},
+        headers=headers,
+    )
+
+    response = await client.post(f"/api/v1/orders/{order['id']}/items/{item_id}/deliver", headers=headers)
+    assert response.status_code == 200
+    assert response.json()["estado"] == "entregado"
+
+    order_response = await client.get(f"/api/v1/orders/{order['id']}", headers=headers)
+    assert order_response.json()["estado_servicio"] == "servida"
+
+
+@pytest.mark.asyncio
+async def test_deliver_item_no_listo_da_409(client: AsyncClient, db_session: AsyncSession) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    headers = auth_header_for(admin)
+
+    order = await _create_order_with_item(client, headers, str(location.id), str(product.id))
+    item_id = order["items"][0]["id"]
+
+    response = await client.post(f"/api/v1/orders/{order['id']}/items/{item_id}/deliver", headers=headers)
+    assert response.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_cancelar_item_en_preparacion_con_gerente_es_aceptado(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    gerente, _ = await make_user(db_session, company, roles["GERENTE"], [location])
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+
+    order = await _create_order_with_item(client, auth_header_for(admin), str(location.id), str(product.id))
+    item_id = order["items"][0]["id"]
+    await client.post(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/send-to-kitchen", headers=auth_header_for(admin)
+    )
+    await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "en_preparacion"},
+        headers=auth_header_for(admin),
+    )
+
+    response = await client.post(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/cancel",
+        json={"cancellation_reason_id": str(reason.id), "cancelacion_detalle": "Cliente se retiró"},
+        headers=auth_header_for(gerente),
+    )
+    assert response.status_code == 200
+    assert response.json()["estado"] == "cancelado"
+
+
+@pytest.mark.asyncio
+async def test_cancelar_item_en_preparacion_con_garzon_da_403(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    garzon, _ = await make_user(db_session, company, roles["GARZON"], [location])
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+
+    order = await _create_order_with_item(client, auth_header_for(admin), str(location.id), str(product.id))
+    item_id = order["items"][0]["id"]
+    await client.post(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/send-to-kitchen", headers=auth_header_for(admin)
+    )
+    await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "en_preparacion"},
+        headers=auth_header_for(admin),
+    )
+
+    response = await client.post(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/cancel",
+        json={"cancellation_reason_id": str(reason.id)},
+        headers=auth_header_for(garzon),
+    )
+    assert response.status_code == 403

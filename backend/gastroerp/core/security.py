@@ -61,3 +61,28 @@ def require_permission(code: str) -> Callable[[AuthContext], Awaitable[AuthConte
         return auth
 
     return _checker
+
+
+def require_any_permission(*codes: str) -> Callable[[AuthContext], Awaitable[AuthContext]]:
+    """
+    Puerta de entrada para endpoints donde el permiso EXACTO requerido
+    depende de un dato que solo el caso de uso conoce (06_MODULE_02_SPEC.md
+    §O: cancelar un order_item exige `order_items.manage` o
+    `order_items.cancel_in_progress` según el estado ACTUAL del ítem, no un
+    código fijo por ruta). Esta dependencia solo filtra a quien no tiene
+    NINGUNO de los códigos (ej. COCINA/BODEGA, 403 inmediato) — la decisión
+    fina de cuál de los dos aplica y si el actor lo tiene queda en el caso de
+    uso, que sí conoce el estado del recurso.
+    """
+
+    async def _checker(
+        auth: AuthContext = Depends(get_current_auth_context),
+    ) -> AuthContext:
+        if not any(auth.has_permission(code) for code in codes):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="No tiene permiso para realizar esta acción",
+            )
+        return auth
+
+    return _checker

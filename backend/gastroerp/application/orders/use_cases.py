@@ -1,19 +1,27 @@
 """
-Casos de uso de órdenes e ítems de orden — 06_MODULE_02_SPEC.md §D, §E
-(tramo `nuevo`/`recibido`), §F, §K. Incremento 1 del Módulo 02: crear orden
-(vacía o con ítems), agregar ítem, cancelar ítem solo en el tramo
-nuevo/recibido. Las transiciones de cocina/entrega y la cancelación
-escalonada son el Incremento 2 (no se implementan aquí).
+Casos de uso de órdenes e ítems de orden — 06_MODULE_02_SPEC.md §D, §E, §F,
+§K. Incremento 2 del Módulo 02: transiciones de cocina/entrega
+(`nuevo→recibido→en_preparacion→listo→entregado`), recálculo automático de
+`orders.estado_servicio`, cancelación escalonada por permiso (§O), snapshot
+de precio de modificador, y validación producto-modificador.
 
 Concurrencia (02_ARCHITECTURE.md §5.2, 06_MODULE_02_SPEC.md §F.1):
 - Apertura de mesa: `UPDATE tables ... WHERE estado = 'libre'` condicional.
 - Correlativo diario: `INSERT ... ON CONFLICT DO UPDATE` atómico (§D), sin
   bloqueo explícito adicional — ver `_assign_numero_diario`.
 - Total de la orden: `SELECT ... FOR UPDATE` sobre la fila de la orden antes
-  de recalcular, en la misma transacción que agrega o cancela un ítem — ver
-  `_recalculate_total`.
-- Cancelación de ítem: `UPDATE ... WHERE estado IN (...)` condicional — un
-  segundo intento sobre un ítem ya cancelado/transicionado falla con 409.
+  de recalcular, en la misma transacción que agrega, cancela, o transiciona
+  un ítem — ver `_recalculate_total`.
+- `orders.estado_servicio`: mismo bloqueo (`SELECT ... FOR UPDATE`) antes de
+  recalcular — ver `_advance_to_servida_if_all_items_delivered`.
+- Transición de estado de ítem (envío a comanda, estado de cocina, entrega,
+  cancelación): `UPDATE ... WHERE estado = :origen_esperado` condicional —
+  nunca se pre-valida el estado con una lectura simple antes del UPDATE (el
+  bug real corregido en el Incremento 1: esa lectura puede quedar obsoleta
+  bajo concurrencia real y producir el código de error equivocado). La única
+  excepción deliberada es la cancelación escalonada (`cancel_item`), que sí
+  necesita leer el estado ANTES de decidir qué permiso exigir — ver el
+  comentario en esa función sobre por qué esa lectura es segura ahí.
 """
 
 import uuid
@@ -28,6 +36,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from gastroerp.application.auth.context import AuthContext
 from gastroerp.application.orders.dto import CancelOrderItemInput, CreateOrderInput, CreateOrderItemInput
 from gastroerp.application.orders.shared import (
+    assert_modifier_associated_with_product,
     get_location_in_scope,
     get_modifier_in_company,
     get_order_item_or_404,
@@ -36,18 +45,24 @@ from gastroerp.application.orders.shared import (
 )
 from gastroerp.application.products.shared import get_product_or_404
 from gastroerp.domain.cancellation_reasons.models import CancellationReason
-from gastroerp.domain.errors import ConflictError, NotFoundError, ValidationError
-from gastroerp.domain.modifier_groups.models import Modifier
+from gastroerp.domain.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from gastroerp.domain.orders.models import Order, OrderDailyCounter, OrderItem, OrderItemModifier
+from gastroerp.domain.orders.transitions import prerequisite_state, required_cancellation_permission
 from gastroerp.domain.products.models import ProductVariant
 from gastroerp.domain.tables.models import Table
+
+
+@dataclass(frozen=True)
+class OrderItemModifierDetail:
+    modifier_id: uuid.UUID
+    precio_adicional: Decimal
 
 
 @dataclass(frozen=True)
 class OrderDetail:
     order: Order
     items: list[OrderItem]
-    modifier_ids_by_item: dict[uuid.UUID, list[uuid.UUID]]
+    modifiers_by_item: dict[uuid.UUID, list[OrderItemModifierDetail]]
 
 
 # --------------------------------------------------------------------------
@@ -120,14 +135,14 @@ async def _recalculate_total(session: AsyncSession, order_id: uuid.UUID) -> None
     ).where(OrderItem.order_id == order_id, OrderItem.estado != "cancelado")
     base_total = (await session.execute(base_stmt)).scalar_one()
 
-    # order_item_modifiers no guarda un precio propio (decisión de la spec:
-    # "sin cambios respecto al diseño original") — se une contra el precio
-    # ACTUAL de modifiers.precio_adicional, no un histórico.
+    # Usa el snapshot order_item_modifiers.precio_adicional (copiado al
+    # agregar el modificador), no el precio ACTUAL de modifiers — corrección
+    # post-Incremento 1 (§D): un cambio de precio en el catálogo no debe
+    # alterar el total de ítems ya agregados.
     modifiers_stmt = (
-        select(func.coalesce(func.sum(OrderItem.cantidad * Modifier.precio_adicional), 0))
+        select(func.coalesce(func.sum(OrderItem.cantidad * OrderItemModifier.precio_adicional), 0))
         .select_from(OrderItem)
         .join(OrderItemModifier, OrderItemModifier.order_item_id == OrderItem.id)
-        .join(Modifier, Modifier.id == OrderItemModifier.modifier_id)
         .where(OrderItem.order_id == order_id, OrderItem.estado != "cancelado")
     )
     modifiers_total = (await session.execute(modifiers_stmt)).scalar_one()
@@ -177,7 +192,17 @@ async def _insert_item(
 
     for modifier_id in data.modifier_ids:
         modifier = await get_modifier_in_company(session, actor, modifier_id)
-        session.add(OrderItemModifier(id=uuid.uuid4(), order_item_id=item.id, modifier_id=modifier.id))
+        await assert_modifier_associated_with_product(
+            session, modifier, product.id, variant.id if variant is not None else None
+        )
+        session.add(
+            OrderItemModifier(
+                id=uuid.uuid4(),
+                order_item_id=item.id,
+                modifier_id=modifier.id,
+                precio_adicional=modifier.precio_adicional,
+            )
+        )
     await session.flush()
 
     return item
@@ -267,6 +292,10 @@ async def add_item(
     return item
 
 
+_SIMPLE_CANCEL_STATES: tuple[str, ...] = ("nuevo", "recibido")
+_ESCALATED_CANCEL_STATES: tuple[str, ...] = ("en_preparacion", "listo")
+
+
 async def cancel_item(
     session: AsyncSession,
     actor: AuthContext,
@@ -281,20 +310,44 @@ async def cancel_item(
     if reason is None:
         raise NotFoundError("Motivo de cancelación no encontrado")
 
-    # No se pre-valida `item.estado` con una lectura simple: bajo concurrencia
-    # real, esa lectura puede quedar obsoleta entre el SELECT y el UPDATE (el
-    # ítem pudo cancelarse desde otra sesión justo en el medio), lo que
-    # produciría un 422 en vez del 409 explícito que exige §F.1. El UPDATE
-    # condicional es la única fuente de verdad: si no afecta ninguna fila, el
-    # ítem no estaba en nuevo/recibido en ESE instante — sin importar si
-    # nunca lo estuvo o si otra request lo transicionó primero, el resultado
-    # es el mismo conflicto (`is_cancellable_in_simple_flow` documenta y
-    # testea la matriz en `domain/orders/transitions.py`, pero no gatilla
-    # aquí para no reintroducir la carrera).
-    previous_estado = item.estado
+    # Cancelación escalonada por estado y permiso (§O). A diferencia del
+    # resto de las transiciones de este archivo, ACÁ sí se lee `item.estado`
+    # antes del UPDATE — es la única forma de saber qué permiso exigir. Esto
+    # es seguro porque los estados de order_items solo avanzan hacia
+    # adelante, nunca retroceden: el tramo de permiso requerido para un
+    # estado observado nunca se vuelve MÁS permisivo con el tiempo, solo
+    # igual o más restrictivo (nuevo/recibido -> en_preparacion/listo ->
+    # entregado/cancelado). Por eso un 403 decidido sobre el estado
+    # observado nunca "esconde" una operación que en realidad sería válida.
+    #
+    # Lo que SÍ debe evitarse (y es la razón de que el UPDATE de abajo esté
+    # acotado al mismo tramo que ya se autorizó, no a "cualquier estado
+    # cancelable"): que un GARZÓN sin `order_items.cancel_in_progress` gane
+    # una carrera contra una transición de cocina y termine cancelando un
+    # ítem que ya pasó a en_preparacion/listo. El WHERE del UPDATE solo
+    # matchea el tramo verificado — si el ítem avanzó de tramo entre la
+    # lectura y el UPDATE, el UPDATE falla con 409 (nunca ejecuta la
+    # cancelación fuera del permiso ya comprobado).
+    observed_estado = item.estado
+    required_permission = required_cancellation_permission(observed_estado)
+    if required_permission is None:
+        # entregado/cancelado: ninguna vía en este módulo, sin importar el
+        # permiso que tenga el actor (decisión §O, sin excepción). No hay
+        # carrera posible que evitar acá: son estados terminales, no existe
+        # ninguna transición que salga de ellos en este módulo.
+        raise ConflictError("El ítem no está en un estado cancelable")
+
+    if not actor.has_permission(required_permission):
+        raise ForbiddenError("No tiene permiso para cancelar un ítem en este estado")
+
+    allowed_states_for_update = (
+        _ESCALATED_CANCEL_STATES
+        if required_permission == "order_items.cancel_in_progress"
+        else _SIMPLE_CANCEL_STATES
+    )
     stmt = (
         update(OrderItem)
-        .where(OrderItem.id == item.id, OrderItem.estado.in_(("nuevo", "recibido")))
+        .where(OrderItem.id == item.id, OrderItem.estado.in_(allowed_states_for_update))
         .values(
             estado="cancelado",
             cancellation_reason_id=reason.id,
@@ -304,18 +357,23 @@ async def cancel_item(
     )
     result = await session.execute(stmt)
     if result.rowcount != 1:
-        raise ConflictError("El ítem no está en un estado cancelable (nuevo o recibido)")
+        raise ConflictError("El ítem no está en un estado cancelable con el permiso disponible")
 
     await session.refresh(item)
     await _recalculate_total(session, order.id)
 
+    accion = (
+        "order_item.cancel_in_progress"
+        if required_permission == "order_items.cancel_in_progress"
+        else "order_item.cancel"
+    )
     await write_order_audit(
         session,
         actor,
-        accion="order_item.cancel",
+        accion=accion,
         entidad="order_item",
         entidad_id=item.id,
-        valor_anterior={"estado": previous_estado},
+        valor_anterior={"estado": observed_estado},
         valor_nuevo={
             "estado": "cancelado",
             "cancellation_reason_id": str(reason.id),
@@ -323,6 +381,139 @@ async def cancel_item(
         },
         ip=ip,
     )
+    await session.commit()
+    return item
+
+
+# --------------------------------------------------------------------------
+# Transiciones de cocina y entrega
+# --------------------------------------------------------------------------
+
+
+async def _advance_order_to_en_preparacion_if_needed(session: AsyncSession, order_id: uuid.UUID) -> None:
+    """Dispara `orders.estado_servicio: abierta -> en_preparacion` cuando el
+    primer order_item de la orden llega a `recibido` (§E). `UPDATE ... WHERE
+    estado_servicio = 'abierta'` condicional: si ya avanzó (otro ítem llegó
+    primero), no hace nada — no hace falta bloqueo explícito, el propio
+    WHERE lo vuelve un no-op idempotente."""
+    await session.execute(
+        update(Order)
+        .where(Order.id == order_id, Order.estado_servicio == "abierta")
+        .values(estado_servicio="en_preparacion")
+    )
+
+
+async def _advance_order_to_servida_if_all_delivered(session: AsyncSession, order_id: uuid.UUID) -> None:
+    """Dispara `orders.estado_servicio: en_preparacion -> servida` cuando
+    TODOS los order_items no cancelados están `entregado` (§E). Mismo
+    bloqueo transaccional ya usado para el total: `SELECT ... FOR UPDATE`
+    sobre la orden antes de decidir, dentro de la misma transacción que la
+    transición del ítem a `entregado`."""
+    locked_order = (
+        await session.execute(select(Order).where(Order.id == order_id).with_for_update())
+    ).scalar_one()
+
+    if locked_order.estado_servicio != "en_preparacion":
+        return
+
+    pending_stmt = select(func.count()).select_from(OrderItem).where(
+        OrderItem.order_id == order_id,
+        OrderItem.estado.not_in(("cancelado", "entregado")),
+    )
+    pending = (await session.execute(pending_stmt)).scalar_one()
+    if pending == 0:
+        locked_order.estado_servicio = "servida"
+
+
+async def send_to_kitchen(
+    session: AsyncSession, actor: AuthContext, order_id: uuid.UUID, item_id: uuid.UUID, ip: str | None = None
+) -> OrderItem:
+    """`nuevo -> recibido` ("enviar a comanda"). Sin pre-chequeo de estado:
+    el UPDATE condicional decide, cualquier fallo es 409 (§F.1)."""
+    order, item = await get_order_item_or_404(session, actor, order_id, item_id)
+
+    expected_from = prerequisite_state("recibido")
+    stmt = (
+        update(OrderItem)
+        .where(OrderItem.id == item.id, OrderItem.estado == expected_from)
+        .values(estado="recibido", enviado_a_cocina_en=func.now())
+    )
+    result = await session.execute(stmt)
+    if result.rowcount != 1:
+        raise ConflictError("El ítem no está en un estado que permita enviarlo a comanda")
+
+    await session.refresh(item)
+    await _advance_order_to_en_preparacion_if_needed(session, order.id)
+
+    await session.commit()
+    return item
+
+
+_KITCHEN_STATUS_TARGETS: tuple[str, ...] = ("en_preparacion", "listo")
+_KITCHEN_STATUS_TIMESTAMP_FIELD: dict[str, str] = {
+    "en_preparacion": "en_preparacion_en",
+    "listo": "listo_en",
+}
+
+
+async def update_kitchen_status(
+    session: AsyncSession,
+    actor: AuthContext,
+    order_id: uuid.UUID,
+    item_id: uuid.UUID,
+    target_estado: str,
+    ip: str | None = None,
+) -> OrderItem:
+    """`recibido -> en_preparacion -> listo` (acción de cocina). `target_estado`
+    debe ser el paso adyacente siguiente al estado actual — un salto (ej.
+    `recibido -> listo` directo) es siempre rechazado (§J), igual que un
+    `target_estado` que no sea uno de los dos válidos para este endpoint."""
+    if target_estado not in _KITCHEN_STATUS_TARGETS:
+        raise ValidationError(
+            f"Estado inválido. Valores permitidos: {sorted(_KITCHEN_STATUS_TARGETS)}"
+        )
+
+    order, item = await get_order_item_or_404(session, actor, order_id, item_id)
+
+    expected_from = prerequisite_state(target_estado)
+    timestamp_field = _KITCHEN_STATUS_TIMESTAMP_FIELD[target_estado]
+    stmt = (
+        update(OrderItem)
+        .where(OrderItem.id == item.id, OrderItem.estado == expected_from)
+        .values(**{"estado": target_estado, timestamp_field: func.now()})
+    )
+    result = await session.execute(stmt)
+    if result.rowcount != 1:
+        raise ConflictError(
+            f"El ítem no está en el estado previo requerido ({expected_from}) para pasar a {target_estado}"
+        )
+
+    await session.refresh(item)
+    await session.commit()
+    return item
+
+
+async def deliver_item(
+    session: AsyncSession, actor: AuthContext, order_id: uuid.UUID, item_id: uuid.UUID, ip: str | None = None
+) -> OrderItem:
+    """`listo -> entregado` (decisión F: garzón/cajero/gerente/admin, nunca
+    cocina — enforced vía RBAC en la capa API, no acá). Dispara el
+    recálculo de `orders.estado_servicio` en la misma transacción."""
+    order, item = await get_order_item_or_404(session, actor, order_id, item_id)
+
+    expected_from = prerequisite_state("entregado")
+    stmt = (
+        update(OrderItem)
+        .where(OrderItem.id == item.id, OrderItem.estado == expected_from)
+        .values(estado="entregado", entregado_en=func.now())
+    )
+    result = await session.execute(stmt)
+    if result.rowcount != 1:
+        raise ConflictError("El ítem no está en estado 'listo', no se puede marcar como entregado")
+
+    await session.refresh(item)
+    await _advance_order_to_servida_if_all_delivered(session, order.id)
+
     await session.commit()
     return item
 
@@ -367,12 +558,14 @@ async def get_order_detail(session: AsyncSession, actor: AuthContext, order_id: 
     )
     items = list((await session.execute(items_stmt)).scalars().all())
 
-    modifier_ids_by_item: dict[uuid.UUID, list[uuid.UUID]] = {item.id: [] for item in items}
+    modifiers_by_item: dict[uuid.UUID, list[OrderItemModifierDetail]] = {item.id: [] for item in items}
     if items:
         modifiers_stmt = select(OrderItemModifier).where(
             OrderItemModifier.order_item_id.in_([item.id for item in items])
         )
         for row in (await session.execute(modifiers_stmt)).scalars().all():
-            modifier_ids_by_item[row.order_item_id].append(row.modifier_id)
+            modifiers_by_item[row.order_item_id].append(
+                OrderItemModifierDetail(modifier_id=row.modifier_id, precio_adicional=row.precio_adicional)
+            )
 
-    return OrderDetail(order=order, items=items, modifier_ids_by_item=modifier_ids_by_item)
+    return OrderDetail(order=order, items=items, modifiers_by_item=modifiers_by_item)

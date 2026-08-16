@@ -1,9 +1,8 @@
 """
-Endpoints de órdenes e ítems de orden (06_MODULE_02_SPEC.md §H). Incremento 1
-del Módulo 02: crear orden, listar, detalle, agregar ítem, cancelar ítem en
-el tramo nuevo/recibido. Envío a comanda, estados de cocina, entrega,
-cancelación escalonada y anulación de orden completa son los Incrementos 2 y
-3 — sin rutas para ellos todavía.
+Endpoints de órdenes e ítems de orden (06_MODULE_02_SPEC.md §H). Incremento 2
+del Módulo 02: envío a comanda, estados de cocina, entrega, y cancelación
+escalonada. Anulación de orden completa es el Incremento 3 — sin ruta
+todavía.
 """
 
 import uuid
@@ -19,8 +18,8 @@ from gastroerp.api.v1.pagination import Page, PaginationParams, pagination_param
 from gastroerp.application.auth.context import AuthContext
 from gastroerp.application.orders import use_cases
 from gastroerp.application.orders.dto import CancelOrderItemInput, CreateOrderInput, CreateOrderItemInput
-from gastroerp.application.orders.use_cases import OrderDetail
-from gastroerp.core.security import require_permission
+from gastroerp.application.orders.use_cases import OrderDetail, OrderItemModifierDetail
+from gastroerp.core.security import require_any_permission, require_permission
 from gastroerp.domain.orders.models import Order, OrderItem
 from gastroerp.infrastructure.db.session import get_db_session
 
@@ -49,6 +48,19 @@ class OrderItemCancelRequest(BaseModel):
     cancelacion_detalle: str | None = None
 
 
+class KitchenStatusUpdateRequest(BaseModel):
+    estado: Literal["en_preparacion", "listo"]
+
+
+class OrderItemModifierResponse(BaseModel):
+    modifier_id: uuid.UUID
+    precio_adicional: Decimal
+
+    @classmethod
+    def from_detail(cls, detail: OrderItemModifierDetail) -> "OrderItemModifierResponse":
+        return cls(modifier_id=detail.modifier_id, precio_adicional=detail.precio_adicional)
+
+
 class OrderItemResponse(BaseModel):
     id: uuid.UUID
     order_id: uuid.UUID
@@ -61,7 +73,7 @@ class OrderItemResponse(BaseModel):
     cancellation_reason_id: uuid.UUID | None
     cancelacion_detalle: str | None
     comentario: str | None
-    modifier_ids: list[uuid.UUID]
+    modifiers: list[OrderItemModifierResponse]
     enviado_a_cocina_en: datetime | None
     en_preparacion_en: datetime | None
     listo_en: datetime | None
@@ -71,7 +83,9 @@ class OrderItemResponse(BaseModel):
     updated_at: datetime
 
     @classmethod
-    def from_model(cls, item: OrderItem, modifier_ids: list[uuid.UUID]) -> "OrderItemResponse":
+    def from_model(
+        cls, item: OrderItem, modifiers: list[OrderItemModifierDetail]
+    ) -> "OrderItemResponse":
         return cls(
             id=item.id,
             order_id=item.order_id,
@@ -84,7 +98,7 @@ class OrderItemResponse(BaseModel):
             cancellation_reason_id=item.cancellation_reason_id,
             cancelacion_detalle=item.cancelacion_detalle,
             comentario=item.comentario,
-            modifier_ids=modifier_ids,
+            modifiers=[OrderItemModifierResponse.from_detail(m) for m in modifiers],
             enviado_a_cocina_en=item.enviado_a_cocina_en,
             en_preparacion_en=item.en_preparacion_en,
             listo_en=item.listo_en,
@@ -146,7 +160,7 @@ class OrderDetailResponse(OrderResponse):
         return cls(
             **base.model_dump(),
             items=[
-                OrderItemResponse.from_model(item, detail.modifier_ids_by_item.get(item.id, []))
+                OrderItemResponse.from_model(item, detail.modifiers_by_item.get(item.id, []))
                 for item in detail.items
             ],
         )
@@ -232,7 +246,49 @@ async def add_item(
     data = _to_item_input(payload)
     item = await use_cases.add_item(session, auth, order_id, data, ip=_client_ip(request))
     detail = await use_cases.get_order_detail(session, auth, order_id)
-    return OrderItemResponse.from_model(item, detail.modifier_ids_by_item.get(item.id, []))
+    return OrderItemResponse.from_model(item, detail.modifiers_by_item.get(item.id, []))
+
+
+@router.post("/{order_id}/items/{item_id}/send-to-kitchen", response_model=OrderItemResponse)
+async def send_to_kitchen(
+    order_id: uuid.UUID,
+    item_id: uuid.UUID,
+    request: Request,
+    auth: AuthContext = Depends(require_permission("order_items.manage")),
+    session: AsyncSession = Depends(get_db_session),
+) -> OrderItemResponse:
+    item = await use_cases.send_to_kitchen(session, auth, order_id, item_id, ip=_client_ip(request))
+    detail = await use_cases.get_order_detail(session, auth, order_id)
+    return OrderItemResponse.from_model(item, detail.modifiers_by_item.get(item.id, []))
+
+
+@router.patch("/{order_id}/items/{item_id}/kitchen-status", response_model=OrderItemResponse)
+async def update_kitchen_status(
+    order_id: uuid.UUID,
+    item_id: uuid.UUID,
+    payload: KitchenStatusUpdateRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_permission("order_items.update_kitchen_status")),
+    session: AsyncSession = Depends(get_db_session),
+) -> OrderItemResponse:
+    item = await use_cases.update_kitchen_status(
+        session, auth, order_id, item_id, payload.estado, ip=_client_ip(request)
+    )
+    detail = await use_cases.get_order_detail(session, auth, order_id)
+    return OrderItemResponse.from_model(item, detail.modifiers_by_item.get(item.id, []))
+
+
+@router.post("/{order_id}/items/{item_id}/deliver", response_model=OrderItemResponse)
+async def deliver_item(
+    order_id: uuid.UUID,
+    item_id: uuid.UUID,
+    request: Request,
+    auth: AuthContext = Depends(require_permission("order_items.deliver")),
+    session: AsyncSession = Depends(get_db_session),
+) -> OrderItemResponse:
+    item = await use_cases.deliver_item(session, auth, order_id, item_id, ip=_client_ip(request))
+    detail = await use_cases.get_order_detail(session, auth, order_id)
+    return OrderItemResponse.from_model(item, detail.modifiers_by_item.get(item.id, []))
 
 
 @router.post("/{order_id}/items/{item_id}/cancel", response_model=OrderItemResponse)
@@ -241,7 +297,9 @@ async def cancel_item(
     item_id: uuid.UUID,
     payload: OrderItemCancelRequest,
     request: Request,
-    auth: AuthContext = Depends(require_permission("order_items.manage")),
+    auth: AuthContext = Depends(
+        require_any_permission("order_items.manage", "order_items.cancel_in_progress")
+    ),
     session: AsyncSession = Depends(get_db_session),
 ) -> OrderItemResponse:
     data = CancelOrderItemInput(
@@ -250,4 +308,4 @@ async def cancel_item(
     )
     item = await use_cases.cancel_item(session, auth, order_id, item_id, data, ip=_client_ip(request))
     detail = await use_cases.get_order_detail(session, auth, order_id)
-    return OrderItemResponse.from_model(item, detail.modifier_ids_by_item.get(item.id, []))
+    return OrderItemResponse.from_model(item, detail.modifiers_by_item.get(item.id, []))

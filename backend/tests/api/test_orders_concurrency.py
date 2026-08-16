@@ -39,8 +39,9 @@ from gastroerp.core.config import get_settings
 from gastroerp.domain.cancellation_reasons.models import CancellationReason
 from gastroerp.domain.categories.models import Category
 from gastroerp.domain.companies.models import Company
-from gastroerp.domain.errors import ConflictError
+from gastroerp.domain.errors import ConflictError, ForbiddenError
 from gastroerp.domain.locations.models import Location
+from gastroerp.domain.orders.models import OrderItem
 from gastroerp.domain.products.models import Product
 from gastroerp.domain.roles.models import Role
 from gastroerp.domain.tables.models import Table
@@ -102,24 +103,36 @@ async def real_seed() -> AsyncGenerator[tuple, None]:
 
         await seed_cancellation_reasons(session)
         await seed_company_roles_and_permissions(session, company.id)
-        role = (
-            await session.execute(
-                select(Role).where(Role.company_id == company.id, Role.code == "GARZON")
-            )
-        ).scalar_one()
+        roles_by_code = {
+            r.code: r
+            for r in (
+                await session.execute(select(Role).where(Role.company_id == company.id))
+            ).scalars().all()
+        }
 
         user = User(
             id=uuid.uuid4(),
             company_id=company.id,
-            role_id=role.id,
+            role_id=roles_by_code["GARZON"].id,
             email=f"{uuid.uuid4().hex[:10]}@test.com",
             password_hash=hash_password("clave-segura-123"),
             nombre="Garzón Concurrencia",
             activo=True,
         )
         session.add(user)
+        admin_user = User(
+            id=uuid.uuid4(),
+            company_id=company.id,
+            role_id=roles_by_code["ADMIN"].id,
+            email=f"{uuid.uuid4().hex[:10]}@test.com",
+            password_hash=hash_password("clave-segura-123"),
+            nombre="Admin Concurrencia",
+            activo=True,
+        )
+        session.add(admin_user)
         await session.flush()
         session.add(UserLocation(id=uuid.uuid4(), user_id=user.id, location_id=location.id))
+        session.add(UserLocation(id=uuid.uuid4(), user_id=admin_user.id, location_id=location.id))
 
         reason = (
             await session.execute(select(CancellationReason).where(CancellationReason.codigo == "otro"))
@@ -127,7 +140,17 @@ async def real_seed() -> AsyncGenerator[tuple, None]:
 
         await session.commit()
 
-    yield engine, session_factory, company.id, location.id, table.id, product.id, user.id, reason.id
+    yield (
+        engine,
+        session_factory,
+        company.id,
+        location.id,
+        table.id,
+        product.id,
+        user.id,
+        reason.id,
+        admin_user.id,
+    )
 
     async with session_factory() as session:
         await session.execute(
@@ -152,7 +175,13 @@ async def real_seed() -> AsyncGenerator[tuple, None]:
         await session.execute(text("DELETE FROM products WHERE company_id = :cid"), {"cid": company.id})
         await session.execute(text("DELETE FROM categories WHERE company_id = :cid"), {"cid": company.id})
         await session.execute(text("DELETE FROM audit_logs WHERE company_id = :cid"), {"cid": company.id})
-        await session.execute(text("DELETE FROM user_locations WHERE user_id = :uid"), {"uid": user.id})
+        await session.execute(
+            text(
+                "DELETE FROM user_locations WHERE user_id IN "
+                "(SELECT id FROM users WHERE company_id = :cid)"
+            ),
+            {"cid": company.id},
+        )
         await session.execute(text("DELETE FROM users WHERE company_id = :cid"), {"cid": company.id})
         await session.execute(
             text(
@@ -172,7 +201,7 @@ async def real_seed() -> AsyncGenerator[tuple, None]:
 
 @pytest.mark.asyncio
 async def test_apertura_simultanea_de_la_misma_mesa_un_exito_un_conflicto(real_seed) -> None:
-    engine, session_factory, company_id, location_id, table_id, product_id, user_id, reason_id = real_seed
+    engine, session_factory, company_id, location_id, table_id, product_id, user_id, reason_id, admin_user_id = real_seed
 
     async def _attempt() -> tuple[str, uuid.UUID | None]:
         async with session_factory() as session:
@@ -205,7 +234,7 @@ async def test_apertura_simultanea_de_la_misma_mesa_un_exito_un_conflicto(real_s
 
 @pytest.mark.asyncio
 async def test_correlativo_diario_bajo_concurrencia_real_es_unico_y_sin_huecos(real_seed) -> None:
-    engine, session_factory, company_id, location_id, table_id, product_id, user_id, reason_id = real_seed
+    engine, session_factory, company_id, location_id, table_id, product_id, user_id, reason_id, admin_user_id = real_seed
     n = 10
 
     async def _attempt() -> int:
@@ -228,7 +257,7 @@ async def test_correlativo_diario_bajo_concurrencia_real_es_unico_y_sin_huecos(r
 
 @pytest.mark.asyncio
 async def test_cancelacion_simultanea_del_mismo_item_un_exito_un_conflicto(real_seed) -> None:
-    engine, session_factory, company_id, location_id, table_id, product_id, user_id, reason_id = real_seed
+    engine, session_factory, company_id, location_id, table_id, product_id, user_id, reason_id, admin_user_id = real_seed
 
     async with session_factory() as session:
         actor = await load_auth_context(session, user_id)
@@ -268,3 +297,138 @@ async def test_cancelacion_simultanea_del_mismo_item_un_exito_un_conflicto(real_
     results = await asyncio.gather(_attempt(), _attempt())
     assert results.count("ok") == 1
     assert results.count("conflict") == 1
+
+
+@pytest.mark.asyncio
+async def test_transicion_de_cocina_simultanea_del_mismo_item_un_exito_un_conflicto(real_seed) -> None:
+    """§L: 'transición simultánea del mismo order_item desde dos requests' —
+    en el Incremento 1 esto se cubrió con la cancelación (única transición
+    que existía). Este incremento agrega una transición de cocina real:
+    recibido -> en_preparacion, dos intentos concurrentes sobre el mismo
+    ítem, exactamente uno debe ganar."""
+    engine, session_factory, company_id, location_id, table_id, product_id, user_id, reason_id, admin_user_id = (
+        real_seed
+    )
+
+    async with session_factory() as session:
+        actor = await load_auth_context(session, admin_user_id)
+        order = await use_cases.create_order(
+            session,
+            actor,
+            CreateOrderInput(
+                client_request_id=uuid.uuid4(),
+                location_id=location_id,
+                tipo="mostrador",
+                items=(
+                    CreateOrderItemInput(
+                        client_request_id=uuid.uuid4(), product_id=product_id, cantidad=Decimal("1")
+                    ),
+                ),
+            ),
+        )
+        detail = await use_cases.get_order_detail(session, actor, order.id)
+        item_id = detail.items[0].id
+        order_id = order.id
+        await use_cases.send_to_kitchen(session, actor, order_id, item_id)
+
+    async def _attempt() -> str:
+        async with session_factory() as session:
+            actor = await load_auth_context(session, admin_user_id)
+            try:
+                await use_cases.update_kitchen_status(session, actor, order_id, item_id, "en_preparacion")
+                return "ok"
+            except ConflictError:
+                return "conflict"
+
+    results = await asyncio.gather(_attempt(), _attempt())
+    assert results.count("ok") == 1
+    assert results.count("conflict") == 1
+
+    async with session_factory() as session:
+        item = await session.get(OrderItem, item_id)
+        assert item is not None
+        assert item.estado == "en_preparacion"
+
+
+@pytest.mark.asyncio
+async def test_cancelacion_de_garzon_nunca_gana_una_carrera_contra_transicion_a_en_preparacion(
+    real_seed,
+) -> None:
+    """
+    Prueba de seguridad, no solo de atomicidad: un GARZÓN sin
+    `order_items.cancel_in_progress` no debe poder cancelar un ítem que,
+    exactamente en el instante de su request, transicionó a en_preparacion
+    por otra vía. `cancel_item` lee `item.estado` para decidir qué permiso
+    exigir (a diferencia de las demás transiciones de este módulo) — este
+    test verifica que esa lectura no abre una vía para que GARZÓN cancele
+    fuera de su tramo autorizado: o gana la carrera y cancela un ítem que
+    en ESE momento seguía en `recibido` (tramo simple, válido), o pierde y
+    el ítem queda `en_preparacion` sin haberse cancelado — nunca un tercer
+    resultado donde el ítem termina cancelado habiendo estado ya
+    en_preparacion.
+    """
+    engine, session_factory, company_id, location_id, table_id, product_id, user_id, reason_id, admin_user_id = (
+        real_seed
+    )
+
+    async with session_factory() as session:
+        admin_actor = await load_auth_context(session, admin_user_id)
+        order = await use_cases.create_order(
+            session,
+            admin_actor,
+            CreateOrderInput(
+                client_request_id=uuid.uuid4(),
+                location_id=location_id,
+                tipo="mostrador",
+                items=(
+                    CreateOrderItemInput(
+                        client_request_id=uuid.uuid4(), product_id=product_id, cantidad=Decimal("1")
+                    ),
+                ),
+            ),
+        )
+        detail = await use_cases.get_order_detail(session, admin_actor, order.id)
+        item_id = detail.items[0].id
+        order_id = order.id
+        await use_cases.send_to_kitchen(session, admin_actor, order_id, item_id)
+        # El ítem queda en 'recibido' — tramo simple, GARZÓN sí puede cancelarlo AHORA.
+
+    async def _garzon_cancel() -> str:
+        async with session_factory() as session:
+            actor = await load_auth_context(session, user_id)
+            try:
+                await use_cases.cancel_item(
+                    session, actor, order_id, item_id, CancelOrderItemInput(cancellation_reason_id=reason_id)
+                )
+                return "cancel_ok"
+            except ConflictError:
+                return "cancel_conflict"
+            except ForbiddenError:
+                return "cancel_forbidden"
+
+    async def _admin_advance() -> str:
+        async with session_factory() as session:
+            actor = await load_auth_context(session, admin_user_id)
+            try:
+                await use_cases.update_kitchen_status(session, actor, order_id, item_id, "en_preparacion")
+                return "kitchen_ok"
+            except ConflictError:
+                return "kitchen_conflict"
+
+    results = await asyncio.gather(_garzon_cancel(), _admin_advance())
+
+    async with session_factory() as session:
+        item = await session.get(OrderItem, item_id)
+        assert item is not None
+
+    if "cancel_ok" in results:
+        # GARZÓN ganó la carrera: canceló el ítem MIENTRAS todavía era
+        # 'recibido' — válido, y la transición de cocina debe haber perdido.
+        assert item.estado == "cancelado"
+        assert "kitchen_conflict" in results
+    else:
+        # La transición de cocina ganó — el ítem es 'en_preparacion' y
+        # GARZÓN nunca debe haber logrado cancelarlo.
+        assert item.estado == "en_preparacion"
+        assert "kitchen_ok" in results
+        assert "cancel_ok" not in results
