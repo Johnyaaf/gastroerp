@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from gastroerp.application.auth.context import AuthContext
 from gastroerp.application.tables.dto import CreateTableInput, UpdateTableInput
 from gastroerp.domain.audit.models import AuditLog
-from gastroerp.domain.errors import NotFoundError, ValidationError
+from gastroerp.domain.errors import ForbiddenError, NotFoundError, ValidationError
 from gastroerp.domain.locations.models import Location
 from gastroerp.domain.tables.models import Table
 
@@ -42,9 +42,21 @@ async def _write_audit(
 async def _assert_location_in_company(
     session: AsyncSession, actor: AuthContext, location_id: uuid.UUID
 ) -> Location:
+    """
+    Empresa distinta -> 404 (nunca se confirma la existencia de un recurso
+    ajeno). Misma empresa pero fuera de `user_locations` -> 403 (el local
+    existe, el usuario no tiene alcance) — mismo criterio ya usado en
+    `application/locations/use_cases.py::_assert_gerente_scope` y en
+    `application/orders/shared.py::get_location_in_scope`. ADMIN sin
+    restricción. Corrige una deuda técnica: hasta ahora este módulo solo
+    validaba `company_id`, contradiciendo 02_ARCHITECTURE.md ("Aislamiento
+    por local vía user_locations").
+    """
     location = await session.get(Location, location_id)
     if location is None or location.company_id != actor.company_id:
         raise NotFoundError("Local no encontrado")
+    if not actor.can_access_location(location.id):
+        raise ForbiddenError("No tiene acceso a este local")
     return location
 
 
@@ -65,6 +77,8 @@ async def list_tables(
     offset: int,
 ) -> tuple[list[Table], int]:
     filters = [Location.company_id == actor.company_id]
+    if not actor.is_admin:
+        filters.append(Table.location_id.in_(actor.location_ids))
     if location_id is not None:
         filters.append(Table.location_id == location_id)
 

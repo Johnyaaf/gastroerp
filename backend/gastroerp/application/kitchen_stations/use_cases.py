@@ -21,7 +21,7 @@ from gastroerp.application.kitchen_stations.dto import (
     UpdateKitchenStationInput,
 )
 from gastroerp.domain.audit.models import AuditLog
-from gastroerp.domain.errors import NotFoundError, ValidationError
+from gastroerp.domain.errors import ForbiddenError, NotFoundError, ValidationError
 from gastroerp.domain.kitchen_stations.models import KitchenStation
 from gastroerp.domain.locations.models import Location
 from gastroerp.domain.products.models import Product
@@ -56,9 +56,18 @@ async def _write_audit(
 async def _assert_location_in_company(
     session: AsyncSession, actor: AuthContext, location_id: uuid.UUID
 ) -> Location:
+    """
+    Empresa distinta -> 404. Misma empresa pero fuera de `user_locations` ->
+    403 (mismo criterio que `application/locations/use_cases.py` y
+    `application/orders/shared.py::get_location_in_scope`). ADMIN sin
+    restricción. Corrige la misma deuda técnica que `tables`: este módulo
+    solo validaba `company_id` hasta ahora.
+    """
     location = await session.get(Location, location_id)
     if location is None or location.company_id != actor.company_id:
         raise NotFoundError("Local no encontrado")
+    if not actor.can_access_location(location.id):
+        raise ForbiddenError("No tiene acceso a este local")
     return location
 
 
@@ -81,6 +90,8 @@ async def list_kitchen_stations(
     offset: int,
 ) -> tuple[list[KitchenStation], int]:
     filters = [Location.company_id == actor.company_id]
+    if not actor.is_admin:
+        filters.append(KitchenStation.location_id.in_(actor.location_ids))
     if location_id is not None:
         filters.append(KitchenStation.location_id == location_id)
 

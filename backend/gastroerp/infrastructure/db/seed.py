@@ -101,3 +101,40 @@ async def seed_company_roles_and_permissions(session: AsyncSession, company_id: 
             )
             await session.execute(stmt)
     await session.flush()
+
+
+async def backfill_admin_permissions(session: AsyncSession) -> None:
+    """
+    Otorga al rol ADMIN de CADA empresa existente cualquier permiso del
+    catálogo global que le falte en `role_permissions` — implementación
+    reutilizable y testeable de la "Regla de sincronización a futuro"
+    (02_ARCHITECTURE.md §3: "ADMIN conserva 'todos los permisos' como
+    invariante real en la base de datos, no como lógica especial en el
+    código").
+
+    Corrige la deuda técnica de los Incrementos 2 y 3 del Módulo 01, que
+    agregaron permisos nuevos sin este paso. La migración de backfill
+    (`alembic/versions/7c2b4f8e1a63_...py`) implementa la misma lógica en
+    SQL síncrono (las migraciones corren fuera del loop async de la app),
+    no puede llamar a esta función directamente — se mantiene aquí, en
+    paralelo, para poder testearla y para reutilizarla a futuro (ej. un
+    endpoint o script de mantenimiento).
+
+    Idempotente vía `ON CONFLICT DO NOTHING`, mismo criterio que el resto de
+    este módulo — puede llamarse tantas veces como haga falta sin duplicar
+    filas.
+    """
+    permission_ids = (await session.execute(select(Permission.id))).scalars().all()
+    admin_role_ids = (
+        await session.execute(select(Role.id).where(Role.code == "ADMIN"))
+    ).scalars().all()
+
+    for role_id in admin_role_ids:
+        for permission_id in permission_ids:
+            stmt = (
+                pg_insert(RolePermission)
+                .values(id=uuid.uuid4(), role_id=role_id, permission_id=permission_id)
+                .on_conflict_do_nothing(index_elements=["role_id", "permission_id"])
+            )
+            await session.execute(stmt)
+    await session.flush()
