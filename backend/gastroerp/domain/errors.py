@@ -30,6 +30,16 @@ class ValidationError(DomainError):
     """Violación de una regla de negocio (no un error de esquema Pydantic)."""
 
 
+class ConflictError(DomainError):
+    """
+    Un segundo intento concurrente sobre un agregado compartido (mesa, ítem
+    de orden) perdió la carrera contra una escritura condicional
+    (`UPDATE ... WHERE estado = X`). El recurso existe y el usuario tiene
+    permiso, pero el estado ya cambió bajo sus pies — nunca se sobrescribe
+    silenciosamente (02_ARCHITECTURE.md §5.2, 06_MODULE_02_SPEC.md §F.1).
+    """
+
+
 class AuthenticationError(DomainError):
     """Credenciales inválidas, token inválido/expirado, o cuenta desactivada."""
 

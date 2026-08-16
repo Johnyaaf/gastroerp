@@ -18,19 +18,24 @@ que eso afecte el aislamiento entre tests.
 import re
 import uuid
 from collections.abc import AsyncGenerator
+from decimal import Decimal
 
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from gastroerp.core.config import get_settings
+from gastroerp.domain.cancellation_reasons.models import CancellationReason
 from gastroerp.domain.categories.models import Category
 from gastroerp.domain.companies.models import Company
 from gastroerp.domain.companies.validators import compute_check_digit
 from gastroerp.domain.kitchen_stations.models import KitchenStation
 from gastroerp.domain.locations.models import Location
+from gastroerp.domain.products.models import Product
 from gastroerp.domain.roles.models import Role
+from gastroerp.domain.tables.models import Table
 from gastroerp.domain.users.models import User, UserLocation
 from gastroerp.infrastructure.db.seed import (
     seed_cancellation_reasons,
@@ -129,6 +134,60 @@ async def make_kitchen_station(
     session.add(station)
     await session.flush()
     return station
+
+
+async def make_table(
+    session: AsyncSession,
+    location: Location,
+    *,
+    numero: int = 1,
+    capacidad: int = 4,
+    estado: str = "libre",
+) -> Table:
+    table = Table(
+        id=uuid.uuid4(),
+        location_id=location.id,
+        numero=numero,
+        capacidad=capacidad,
+        estado=estado,
+        activo=True,
+    )
+    session.add(table)
+    await session.flush()
+    return table
+
+
+async def make_product(
+    session: AsyncSession,
+    company: Company,
+    category: Category,
+    *,
+    nombre: str = "Producto Test",
+    sku: str | None = None,
+    precio_venta: Decimal = Decimal("1000"),
+    requiere_preparacion: bool = False,
+) -> Product:
+    product = Product(
+        id=uuid.uuid4(),
+        company_id=company.id,
+        category_id=category.id,
+        kitchen_station_id=None,
+        nombre=nombre,
+        sku=sku or f"SKU-{uuid.uuid4().hex[:8]}",
+        precio_venta=precio_venta,
+        tiene_receta=False,
+        requiere_preparacion=requiere_preparacion,
+        activo=True,
+        disponible=True,
+    )
+    session.add(product)
+    await session.flush()
+    return product
+
+
+async def get_cancellation_reason(session: AsyncSession, *, codigo: str = "otro") -> CancellationReason:
+    stmt = select(CancellationReason).where(CancellationReason.codigo == codigo)
+    return (await session.execute(stmt)).scalar_one()
 
 
 async def seed_company(session: AsyncSession, company: Company) -> dict[str, Role]:

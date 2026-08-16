@@ -20,6 +20,7 @@ from gastroerp.api.v1 import (
     kitchen_stations,
     locations,
     modifier_groups,
+    orders,
     payment_methods,
     products,
     roles,
@@ -64,3 +65,4 @@ gastroerp.include_router(payment_methods.router, prefix="/api/v1")
 gastroerp.include_router(cancellation_reasons.router, prefix="/api/v1")
 gastroerp.include_router(products.router, prefix="/api/v1")
 gastroerp.include_router(modifier_groups.router, prefix="/api/v1")
+gastroerp.include_router(orders.router, prefix="/api/v1")

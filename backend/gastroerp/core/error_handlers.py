@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 
 from gastroerp.domain.errors import (
     AuthenticationError,
+    ConflictError,
     ForbiddenError,
     NotFoundError,
     RateLimitedError,
@@ -30,6 +31,10 @@ def register_error_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, content={"detail": str(exc)}
         )
+
+    @app.exception_handler(ConflictError)
+    async def _conflict_handler(request: Request, exc: ConflictError) -> JSONResponse:
+        return JSONResponse(status_code=status.HTTP_409_CONFLICT, content={"detail": str(exc)})
 
     @app.exception_handler(AuthenticationError)
     async def _authentication_handler(request: Request, exc: AuthenticationError) -> JSONResponse:

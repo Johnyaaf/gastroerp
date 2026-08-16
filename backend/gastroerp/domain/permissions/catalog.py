@@ -1,13 +1,17 @@
 """
-Catálogo de permisos del Módulo 01, versionado por incremento de desarrollo
-(decisión del Product Owner: los permisos se derivan de la matriz de
-04_MODULE_01_SPEC.md §I, quedan documentados aquí y cubiertos por tests — no
-se hardcodean permisos sueltos en los endpoints).
+Catálogo de permisos, versionado por incremento de desarrollo (decisión del
+Product Owner: los permisos se derivan de la matriz correspondiente de cada
+spec de módulo, quedan documentados aquí y cubiertos por tests — no se
+hardcodean permisos sueltos en los endpoints).
 
+Módulo 01:
 - Incremento 1: auth, usuarios, roles/permisos.
 - Incremento 2: empresa, locales, categorías, mesas, estaciones de cocina,
   medios de pago, terminales.
 - Incremento 3: productos, variantes, grupos de modificadores, modificadores.
+
+Módulo 02:
+- Incremento 1: órdenes, ítems de orden (06_MODULE_02_SPEC.md §G).
 """
 
 from dataclasses import dataclass
@@ -82,6 +86,28 @@ PERMISSIONS_CATALOG: tuple[PermissionDef, ...] = (
         "core.modifier_groups",
         "Crear, editar y desactivar grupos de modificadores y sus modificadores",
     ),
+    # --- Módulo 02, Incremento 1: órdenes, ítems de orden ----------------
+    PermissionDef("orders.create", "pos.orders", "Crear una orden (mesa o mostrador)"),
+    PermissionDef("orders.view", "pos.orders", "Ver órdenes de la empresa/local"),
+    PermissionDef("orders.cancel", "pos.orders", "Anular una orden completa"),
+    PermissionDef(
+        "order_items.manage",
+        "pos.order_items",
+        "Agregar ítems a una orden y cancelarlos desde nuevo/recibido",
+    ),
+    PermissionDef(
+        "order_items.update_kitchen_status",
+        "pos.order_items",
+        "Transicionar un ítem entre recibido, en_preparacion y listo",
+    ),
+    PermissionDef(
+        "order_items.deliver", "pos.order_items", "Marcar un ítem como entregado"
+    ),
+    PermissionDef(
+        "order_items.cancel_in_progress",
+        "pos.order_items",
+        "Cancelar un ítem en en_preparacion o listo (exclusivo GERENTE/ADMIN, con motivo)",
+    ),
 )
 
 PERMISSION_CODES: frozenset[str] = frozenset(p.code for p in PERMISSIONS_CATALOG)
@@ -130,7 +156,34 @@ _OPERATIONAL_MANAGE_PERMISSIONS = (
     "modifier_groups.manage",
 )
 
-# Preset por rol (04_MODULE_01_SPEC.md §I).
+# Módulo 02 §G: los 7 códigos de orders/order_items, para ADMIN y GERENTE.
+_ORDERS_ALL_PERMISSIONS = (
+    "orders.create",
+    "orders.view",
+    "orders.cancel",
+    "order_items.manage",
+    "order_items.update_kitchen_status",
+    "order_items.deliver",
+    "order_items.cancel_in_progress",
+)
+
+# CAJERO/GARZÓN (§G): crean órdenes, agregan/cancelan ítems en el tramo
+# nuevo/recibido, entregan — sin anular orden ni cancelar en curso.
+_ORDERS_FRONT_OF_HOUSE_PERMISSIONS = (
+    "orders.create",
+    "orders.view",
+    "order_items.manage",
+    "order_items.deliver",
+)
+
+# COCINA (§G): solo transiciona estados de cocina — sin manage, sin deliver,
+# sin ningún permiso de cancelación (decisión F + §O).
+_ORDERS_KITCHEN_PERMISSIONS = (
+    "orders.view",
+    "order_items.update_kitchen_status",
+)
+
+# Preset por rol (04_MODULE_01_SPEC.md §I, 06_MODULE_02_SPEC.md §G).
 ROLE_PERMISSION_PRESETS: dict[str, tuple[str, ...]] = {
     "ADMIN": _ALL_PERMISSION_CODES,
     "GERENTE": (
@@ -142,9 +195,10 @@ ROLE_PERMISSION_PRESETS: dict[str, tuple[str, ...]] = {
         "roles.view",
         "locations.view",
         *_OPERATIONAL_MANAGE_PERMISSIONS,
+        *_ORDERS_ALL_PERMISSIONS,
     ),
-    "CAJERO": _OPERATIONAL_VIEW_PERMISSIONS,
-    "GARZON": _OPERATIONAL_VIEW_PERMISSIONS,
-    "COCINA": _OPERATIONAL_VIEW_PERMISSIONS,
+    "CAJERO": (*_OPERATIONAL_VIEW_PERMISSIONS, *_ORDERS_FRONT_OF_HOUSE_PERMISSIONS),
+    "GARZON": (*_OPERATIONAL_VIEW_PERMISSIONS, *_ORDERS_FRONT_OF_HOUSE_PERMISSIONS),
+    "COCINA": (*_OPERATIONAL_VIEW_PERMISSIONS, *_ORDERS_KITCHEN_PERMISSIONS),
     "BODEGA": _OPERATIONAL_VIEW_PERMISSIONS,
 }
