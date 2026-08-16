@@ -2,7 +2,7 @@
 
 import uuid
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -59,12 +59,13 @@ def _client_ip(request: Request) -> str | None:
 
 @router.get("", response_model=Page[LocationResponse])
 async def list_locations(
+    activo: bool | None = Query(default=None),
     auth: AuthContext = Depends(require_permission("locations.view")),
     pagination: PaginationParams = Depends(pagination_params),
     session: AsyncSession = Depends(get_db_session),
 ) -> Page[LocationResponse]:
     locations, total = await use_cases.list_locations(
-        session, auth, limit=pagination.limit, offset=pagination.offset
+        session, auth, limit=pagination.limit, offset=pagination.offset, activo=activo
     )
     return Page(items=[LocationResponse.from_model(l) for l in locations], total=total)
 

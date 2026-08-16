@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Plus } from 'lucide-react'
 import { useAuth } from '@/auth/AuthContext'
 import { PermissionGuard } from '@/auth/PermissionGuard'
@@ -15,12 +15,15 @@ import { usePaginatedResource } from '@/hooks/usePaginatedResource'
 import { useToast } from '@/components/ui/Toast'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
+import { Select } from '@/components/ui/Select'
 import { StatusBadge } from '@/components/ui/Badge'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { DataTable, type Column } from '@/components/ui/DataTable'
 import { Drawer } from '@/components/ui/Drawer'
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog'
 import { LoadingState, EmptyState, ErrorState } from '@/components/ui/States'
+
+type EstadoFilter = 'all' | 'true' | 'false'
 
 interface LocationFormState {
   nombre: string
@@ -49,20 +52,33 @@ type DrawerState = { mode: 'create' } | { mode: 'edit'; location: LocationRespon
 
 /**
  * Pantalla Locales (05_FRONTEND_MODULE_01_SPEC.md §2.4): variación del
- * patrón CRUD estándar 2.0 (DataTable paginado + Drawer). No incluye
- * `FilterBar` de búsqueda porque `GET /locations` no acepta ningún filtro de
- * texto (solo `limit`/`offset`) — agregar un buscador solo filtraría la
- * página cargada, no el catálogo completo, y sería engañoso.
+ * patrón CRUD estándar 2.0 (DataTable paginado + Drawer). No incluye un
+ * buscador de texto porque `GET /locations` no acepta ningún filtro de
+ * texto — agregar uno solo filtraría la página cargada, no el catálogo
+ * completo, y sería engañoso. El filtro por estado sí es real (04_MODULE_01_SPEC.md
+ * §D.3: "Filtros: por estado"): lo resuelve el backend vía `?activo=`, no el
+ * cliente.
  */
 export function LocalesPage() {
   const { hasPermission } = useAuth()
   const toast = useToast()
   const canManage = hasPermission('locations.manage')
 
+  const [estadoFilter, setEstadoFilter] = useState<EstadoFilter>('all')
+
   const { items, total, page, pageSize, loading, error, onPageChange, reload } = usePaginatedResource(
-    listLocations,
+    (params) => listLocations({ ...params, activo: estadoFilter === 'all' ? undefined : estadoFilter === 'true' }),
     { enabled: true },
   )
+
+  // El fetcher no está en las deps del efecto interno de usePaginatedResource
+  // (a propósito, mismo patrón que useApiResource) — cambiar el filtro debe
+  // forzar un refetch explícito con la versión más reciente del fetcher.
+  useEffect(() => {
+    onPageChange(1)
+    reload()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [estadoFilter])
 
   const [drawerState, setDrawerState] = useState<DrawerState>(null)
   const [form, setForm] = useState<LocationFormState>(EMPTY_FORM)
@@ -228,6 +244,19 @@ export function LocalesPage() {
         }
       />
 
+      <div className="max-w-xs">
+        <Select
+          label="Estado"
+          value={estadoFilter}
+          onChange={(event) => setEstadoFilter(event.target.value as EstadoFilter)}
+          options={[
+            { value: 'all', label: 'Todos' },
+            { value: 'true', label: 'Activo' },
+            { value: 'false', label: 'Inactivo' },
+          ]}
+        />
+      </div>
+
       {loading && items.length === 0 && <LoadingState label="Cargando locales…" />}
 
       {!loading && error && (
@@ -243,14 +272,20 @@ export function LocalesPage() {
 
       {!loading && !error && total === 0 && (
         <EmptyState
-          title="Todavía no hay locales configurados"
-          description="Crea el primer local para empezar a operar."
+          title={
+            estadoFilter === 'all'
+              ? 'Todavía no hay locales configurados'
+              : 'Ningún local coincide con el filtro de estado'
+          }
+          description={estadoFilter === 'all' ? 'Crea el primer local para empezar a operar.' : undefined}
           action={
-            <PermissionGuard permission="locations.manage">
-              <Button type="button" onClick={openCreate}>
-                Crear el primero
-              </Button>
-            </PermissionGuard>
+            estadoFilter === 'all' ? (
+              <PermissionGuard permission="locations.manage">
+                <Button type="button" onClick={openCreate}>
+                  Crear el primero
+                </Button>
+              </PermissionGuard>
+            ) : undefined
           }
         />
       )}

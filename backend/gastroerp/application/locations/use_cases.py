@@ -53,11 +53,18 @@ def _assert_gerente_scope(actor: AuthContext, location_id: uuid.UUID) -> None:
 
 
 async def list_locations(
-    session: AsyncSession, actor: AuthContext, *, limit: int, offset: int
+    session: AsyncSession,
+    actor: AuthContext,
+    *,
+    limit: int,
+    offset: int,
+    activo: bool | None = None,
 ) -> tuple[list[Location], int]:
     filters = [Location.company_id == actor.company_id]
     if not actor.is_admin:
         filters.append(Location.id.in_(actor.location_ids))
+    if activo is not None:
+        filters.append(Location.activo == activo)
 
     total = (
         await session.execute(select(func.count()).select_from(Location).where(*filters))

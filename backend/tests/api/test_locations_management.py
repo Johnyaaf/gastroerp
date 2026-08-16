@@ -111,6 +111,67 @@ async def test_se_puede_desactivar_local_si_queda_otro_activo(
 
 
 @pytest.mark.asyncio
+async def test_filtro_activo_true_solo_devuelve_locales_activos(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company = await make_company(db_session)
+    location_activo = await make_location(db_session, company, nombre="Local Activo")
+    location_a_desactivar = await make_location(db_session, company, nombre="Local A Desactivar")
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location_activo])
+    await client.post(
+        f"/api/v1/locations/{location_a_desactivar.id}/deactivate", headers=auth_header_for(admin)
+    )
+
+    response = await client.get("/api/v1/locations?activo=true", headers=auth_header_for(admin))
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 1
+    assert [item["nombre"] for item in body["items"]] == ["Local Activo"]
+
+
+@pytest.mark.asyncio
+async def test_filtro_activo_false_solo_devuelve_locales_inactivos(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company = await make_company(db_session)
+    location_activo = await make_location(db_session, company, nombre="Local Activo")
+    location_a_desactivar = await make_location(db_session, company, nombre="Local A Desactivar")
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location_activo])
+    await client.post(
+        f"/api/v1/locations/{location_a_desactivar.id}/deactivate", headers=auth_header_for(admin)
+    )
+
+    response = await client.get("/api/v1/locations?activo=false", headers=auth_header_for(admin))
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 1
+    assert [item["nombre"] for item in body["items"]] == ["Local A Desactivar"]
+
+
+@pytest.mark.asyncio
+async def test_sin_filtro_activo_devuelve_todos_los_locales(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company = await make_company(db_session)
+    location_activo = await make_location(db_session, company, nombre="Local Activo")
+    location_a_desactivar = await make_location(db_session, company, nombre="Local A Desactivar")
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location_activo])
+    await client.post(
+        f"/api/v1/locations/{location_a_desactivar.id}/deactivate", headers=auth_header_for(admin)
+    )
+
+    response = await client.get("/api/v1/locations", headers=auth_header_for(admin))
+
+    assert response.status_code == 200
+    assert response.json()["total"] == 2
+
+
+@pytest.mark.asyncio
 async def test_empresa_a_no_puede_ver_local_de_empresa_b(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:

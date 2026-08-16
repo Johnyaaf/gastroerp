@@ -28,7 +28,12 @@ function mockBackend(initialLocations: LocationResponse[]) {
       new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
     if (url.pathname === '/api/v1/locations' && method === 'GET') {
-      const body: Page<LocationResponse> = { items: state.locations, total: state.locations.length }
+      const activoParam = url.searchParams.get('activo')
+      const filtered =
+        activoParam === null
+          ? state.locations
+          : state.locations.filter((l) => l.activo === (activoParam === 'true'))
+      const body: Page<LocationResponse> = { items: filtered, total: filtered.length }
       return json(body)
     }
 
@@ -201,5 +206,45 @@ describe('LocalesPage', () => {
 
     await waitFor(() => expect(backend.locations.find((l) => l.id === 'loc-1')?.activo).toBe(false))
     expect(await screen.findByText(/fue desactivado/)).toBeInTheDocument()
+  })
+
+  it('el filtro Estado pide al backend solo los locales activos/inactivos (server-side, no client-side)', async () => {
+    mockUseAuth.mockReturnValue({ hasPermission: () => true })
+    const inactiveNorte: LocationResponse = { ...SUCURSAL_NORTE, activo: false }
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+    mockBackend([SUCURSAL_CENTRO, inactiveNorte])
+    const user = userEvent.setup()
+
+    renderPage()
+    await waitFor(() => expect(screen.getAllByText('Sucursal Centro')).toHaveLength(2))
+    expect(screen.getAllByText('Sucursal Norte')).toHaveLength(2)
+
+    await user.selectOptions(screen.getByLabelText('Estado'), 'true')
+
+    await waitFor(() => expect(screen.queryByText('Sucursal Norte')).not.toBeInTheDocument())
+    expect(screen.getAllByText('Sucursal Centro')).toHaveLength(2)
+
+    const lastCall = fetchSpy.mock.calls.at(-1)!
+    const lastUrl = new URL(String(lastCall[0]))
+    expect(lastUrl.searchParams.get('activo')).toBe('true')
+
+    await user.selectOptions(screen.getByLabelText('Estado'), 'false')
+
+    await waitFor(() => expect(screen.queryByText('Sucursal Centro')).not.toBeInTheDocument())
+    expect(screen.getAllByText('Sucursal Norte')).toHaveLength(2)
+  })
+
+  it('el filtro Estado sin coincidencias muestra un mensaje distinto al de "sin locales" y sin CTA de crear', async () => {
+    mockUseAuth.mockReturnValue({ hasPermission: () => true })
+    mockBackend([SUCURSAL_CENTRO, SUCURSAL_NORTE])
+    const user = userEvent.setup()
+
+    renderPage()
+    await waitFor(() => expect(screen.getAllByText('Sucursal Centro')).toHaveLength(2))
+
+    await user.selectOptions(screen.getByLabelText('Estado'), 'false')
+
+    expect(await screen.findByText('Ningún local coincide con el filtro de estado')).toBeInTheDocument()
+    expect(screen.queryByText('Crear el primero')).not.toBeInTheDocument()
   })
 })

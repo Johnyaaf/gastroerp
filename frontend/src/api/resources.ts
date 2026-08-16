@@ -28,11 +28,12 @@ export interface ListParams {
   offset?: number
 }
 
-function withQuery(path: string, params?: ListParams): string {
+function withQuery(path: string, params?: object): string {
   if (!params) return path
   const search = new URLSearchParams()
-  if (params.limit !== undefined) search.set('limit', String(params.limit))
-  if (params.offset !== undefined) search.set('offset', String(params.offset))
+  for (const [key, value] of Object.entries(params) as [string, string | number | boolean | undefined][]) {
+    if (value !== undefined) search.set(key, String(value))
+  }
   const qs = search.toString()
   return qs ? `${path}?${qs}` : path
 }
@@ -49,7 +50,12 @@ export interface UpdateCompanyPayload {
 export const updateCompany = (payload: UpdateCompanyPayload): Promise<CompanyResponse> =>
   apiRequest('/company', { method: 'PATCH', body: payload })
 
-export const listLocations = (params?: ListParams): Promise<Page<LocationResponse>> =>
+export interface ListLocationsParams extends ListParams {
+  /** Filtro real de GET /locations (04_MODULE_01_SPEC.md §D.3: "Filtros: por estado"). */
+  activo?: boolean
+}
+
+export const listLocations = (params?: ListLocationsParams): Promise<Page<LocationResponse>> =>
   apiRequest(withQuery('/locations', params))
 
 export interface CreateLocationPayload {
