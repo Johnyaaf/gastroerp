@@ -602,3 +602,66 @@ async def test_cancelar_item_en_preparacion_con_garzon_da_403(
         headers=auth_header_for(garzon),
     )
     assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_cancelar_el_ultimo_item_pendiente_dispara_servida(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """06_MODULE_02_SPEC.md §K (v1.3): el gap reportado tras el Incremento 2
+    — cancelar el último ítem pendiente de una orden (con al menos un ítem
+    ya entregado) debe disparar el recálculo a SERVIDA, igual que una
+    entrega lo hace."""
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product_1 = await make_product(db_session, company, category, nombre="Producto 1")
+    product_2 = await make_product(db_session, company, category, nombre="Producto 2")
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    headers = auth_header_for(admin)
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+
+    order_response = await client.post(
+        "/api/v1/orders",
+        json={
+            "client_request_id": str(uuid.uuid4()),
+            "location_id": str(location.id),
+            "tipo": "mostrador",
+            "items": [
+                {"client_request_id": str(uuid.uuid4()), "product_id": str(product_1.id), "cantidad": "1"},
+                {"client_request_id": str(uuid.uuid4()), "product_id": str(product_2.id), "cantidad": "1"},
+            ],
+        },
+        headers=headers,
+    )
+    order = order_response.json()
+    item_1_id, item_2_id = order["items"][0]["id"], order["items"][1]["id"]
+
+    for item_id in (item_1_id,):
+        await client.post(f"/api/v1/orders/{order['id']}/items/{item_id}/send-to-kitchen", headers=headers)
+        await client.patch(
+            f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+            json={"estado": "en_preparacion"},
+            headers=headers,
+        )
+        await client.patch(
+            f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+            json={"estado": "listo"},
+            headers=headers,
+        )
+        await client.post(f"/api/v1/orders/{order['id']}/items/{item_id}/deliver", headers=headers)
+
+    mid_response = await client.get(f"/api/v1/orders/{order['id']}", headers=headers)
+    assert mid_response.json()["estado_servicio"] == "en_preparacion"
+
+    cancel_response = await client.post(
+        f"/api/v1/orders/{order['id']}/items/{item_2_id}/cancel",
+        json={"cancellation_reason_id": str(reason.id)},
+        headers=headers,
+    )
+    assert cancel_response.status_code == 200
+
+    final_response = await client.get(f"/api/v1/orders/{order['id']}", headers=headers)
+    assert final_response.json()["estado_servicio"] == "servida"

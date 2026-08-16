@@ -12,8 +12,12 @@ Concurrencia (02_ARCHITECTURE.md §5.2, 06_MODULE_02_SPEC.md §F.1):
 - Total de la orden: `SELECT ... FOR UPDATE` sobre la fila de la orden antes
   de recalcular, en la misma transacción que agrega, cancela, o transiciona
   un ítem — ver `_recalculate_total`.
-- `orders.estado_servicio`: mismo bloqueo (`SELECT ... FOR UPDATE`) antes de
-  recalcular — ver `_advance_to_servida_if_all_items_delivered`.
+- `orders.estado_servicio` (condición SERVIDA): mismo bloqueo (`SELECT ...
+  FOR UPDATE`) — ver `_recalculate_estado_servicio`, el único punto que
+  decide esta transición, llamado incondicionalmente desde las cuatro
+  operaciones que mutan `order_items.estado` (corrección post-Incremento 2:
+  antes vivía repetida/incompleta por operación, y `cancel_item` se quedó
+  afuera — un ítem cancelado nunca disparaba el recálculo).
 - Transición de estado de ítem (envío a comanda, estado de cocina, entrega,
   cancelación): `UPDATE ... WHERE estado = :origen_esperado` condicional —
   nunca se pre-valida el estado con una lectura simple antes del UPDATE (el
@@ -361,6 +365,7 @@ async def cancel_item(
 
     await session.refresh(item)
     await _recalculate_total(session, order.id)
+    await _recalculate_estado_servicio(session, order.id)
 
     accion = (
         "order_item.cancel_in_progress"
@@ -403,25 +408,46 @@ async def _advance_order_to_en_preparacion_if_needed(session: AsyncSession, orde
     )
 
 
-async def _advance_order_to_servida_if_all_delivered(session: AsyncSession, order_id: uuid.UUID) -> None:
-    """Dispara `orders.estado_servicio: en_preparacion -> servida` cuando
-    TODOS los order_items no cancelados están `entregado` (§E). Mismo
-    bloqueo transaccional ya usado para el total: `SELECT ... FOR UPDATE`
-    sobre la orden antes de decidir, dentro de la misma transacción que la
-    transición del ítem a `entregado`."""
+_NON_TERMINAL_ITEM_STATES: tuple[str, ...] = ("nuevo", "recibido", "en_preparacion", "listo")
+
+
+async def _recalculate_estado_servicio(session: AsyncSession, order_id: uuid.UUID) -> None:
+    """
+    Único punto de recálculo de la condición SERVIDA (06_MODULE_02_SPEC.md
+    §E, corrección post-Incremento 2: cancelar el último ítem pendiente no
+    disparaba este recálculo porque la lógica vivía repetida/incompleta en
+    cada operación). Se llama INCONDICIONALMENTE después de las cuatro
+    operaciones que mutan `order_items.estado` — envío a comanda, estado de
+    cocina, entrega, cancelación — nunca como una lista de casos especiales
+    que se pueda volver a olvidar un camino.
+
+    Condición exacta: al menos un ítem `entregado` Y ningún ítem en estado
+    no terminal. Una orden completamente vaciada por cancelaciones (cero
+    ítems entregados) NO pasa a `servida` — nada se sirvió.
+
+    Mismo bloqueo transaccional ya usado para `total`: `SELECT ... FOR
+    UPDATE` sobre la orden antes de decidir, en la misma transacción que la
+    transición del ítem.
+    """
     locked_order = (
         await session.execute(select(Order).where(Order.id == order_id).with_for_update())
     ).scalar_one()
 
-    if locked_order.estado_servicio != "en_preparacion":
+    if locked_order.estado_servicio in ("anulada", "cerrada", "servida"):
         return
 
-    pending_stmt = select(func.count()).select_from(OrderItem).where(
-        OrderItem.order_id == order_id,
-        OrderItem.estado.not_in(("cancelado", "entregado")),
+    non_terminal_stmt = select(func.count()).select_from(OrderItem).where(
+        OrderItem.order_id == order_id, OrderItem.estado.in_(_NON_TERMINAL_ITEM_STATES)
     )
-    pending = (await session.execute(pending_stmt)).scalar_one()
-    if pending == 0:
+    non_terminal = (await session.execute(non_terminal_stmt)).scalar_one()
+    if non_terminal > 0:
+        return
+
+    delivered_stmt = select(func.count()).select_from(OrderItem).where(
+        OrderItem.order_id == order_id, OrderItem.estado == "entregado"
+    )
+    delivered = (await session.execute(delivered_stmt)).scalar_one()
+    if delivered > 0:
         locked_order.estado_servicio = "servida"
 
 
@@ -444,6 +470,7 @@ async def send_to_kitchen(
 
     await session.refresh(item)
     await _advance_order_to_en_preparacion_if_needed(session, order.id)
+    await _recalculate_estado_servicio(session, order.id)
 
     await session.commit()
     return item
@@ -489,6 +516,8 @@ async def update_kitchen_status(
         )
 
     await session.refresh(item)
+    await _recalculate_estado_servicio(session, order.id)
+
     await session.commit()
     return item
 
@@ -512,7 +541,7 @@ async def deliver_item(
         raise ConflictError("El ítem no está en estado 'listo', no se puede marcar como entregado")
 
     await session.refresh(item)
-    await _advance_order_to_servida_if_all_delivered(session, order.id)
+    await _recalculate_estado_servicio(session, order.id)
 
     await session.commit()
     return item

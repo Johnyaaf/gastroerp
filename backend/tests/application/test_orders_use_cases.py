@@ -653,6 +653,79 @@ async def test_orden_no_pasa_a_servida_si_queda_un_item_pendiente(db_session: As
 
 
 @pytest.mark.asyncio
+async def test_cancelar_el_ultimo_item_pendiente_dispara_servida(db_session: AsyncSession) -> None:
+    """06_MODULE_02_SPEC.md §K (v1.3): 'orden con dos ítems, uno ya
+    ENTREGADO y otro NUEVO; se cancela el NUEVO (el único no entregado que
+    quedaba); orders.estado_servicio pasa automáticamente a SERVIDA' — el
+    gap real reportado tras el Incremento 2: cancel_item no disparaba este
+    recálculo."""
+    company, location, roles, actor, order, item_1 = await _company_with_order_and_item(db_session)
+
+    category = await make_category(db_session, company, nombre="Categoría 2")
+    from gastroerp.domain.products.models import Product as _Product
+
+    product_2 = _Product(
+        id=uuid.uuid4(),
+        company_id=company.id,
+        category_id=category.id,
+        kitchen_station_id=None,
+        nombre="Producto 2",
+        sku=f"SKU-{uuid.uuid4().hex[:8]}",
+        precio_venta=Decimal("500"),
+        tiene_receta=False,
+        requiere_preparacion=False,
+        activo=True,
+        disponible=True,
+    )
+    db_session.add(product_2)
+    await db_session.flush()
+    item_2 = await use_cases.add_item(
+        db_session,
+        actor,
+        order.id,
+        CreateOrderItemInput(client_request_id=uuid.uuid4(), product_id=product_2.id, cantidad=Decimal("1")),
+    )
+
+    # item_1 llega hasta ENTREGADO; item_2 queda 'nuevo'.
+    await use_cases.send_to_kitchen(db_session, actor, order.id, item_1.id)
+    await use_cases.update_kitchen_status(db_session, actor, order.id, item_1.id, "en_preparacion")
+    await use_cases.update_kitchen_status(db_session, actor, order.id, item_1.id, "listo")
+    await use_cases.deliver_item(db_session, actor, order.id, item_1.id)
+    await db_session.refresh(order)
+    assert order.estado_servicio == "en_preparacion"  # todavía no, item_2 sigue pendiente
+
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+    await use_cases.cancel_item(
+        db_session, actor, order.id, item_2.id, CancelOrderItemInput(cancellation_reason_id=reason.id)
+    )
+
+    await db_session.refresh(order)
+    assert order.estado_servicio == "servida"
+
+
+@pytest.mark.asyncio
+async def test_cancelar_el_unico_item_de_una_orden_no_la_deja_en_servida(db_session: AsyncSession) -> None:
+    """06_MODULE_02_SPEC.md §K (v1.3): un solo ítem, cualquier estado no
+    terminal; se cancela (la orden queda sin ningún ítem entregado);
+    orders.estado_servicio NO pasa a SERVIDA — nada se sirvió."""
+    company, location, roles, actor, order, item = await _company_with_order_and_item(db_session)
+    await use_cases.send_to_kitchen(db_session, actor, order.id, item.id)
+    await db_session.refresh(order)
+    assert order.estado_servicio == "en_preparacion"
+
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+    await use_cases.cancel_item(
+        db_session, actor, order.id, item.id, CancelOrderItemInput(cancellation_reason_id=reason.id)
+    )
+
+    await db_session.refresh(order)
+    assert order.estado_servicio == "en_preparacion"
+    assert order.estado_servicio != "servida"
+
+
+@pytest.mark.asyncio
 async def test_cancelar_item_en_preparacion_con_permiso_escalado_es_aceptado(
     db_session: AsyncSession,
 ) -> None:
