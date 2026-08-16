@@ -1,9 +1,11 @@
 # GastroERP — Módulo 01: Core / Configuración y Maestros
 
-**Versión:** 0.1
-**Depende de:** 01_PRODUCT_REQUIREMENTS.md, 02_ARCHITECTURE.md, 03_DATABASE.md
-(los tres ya corregidos tras revisión de Fase 0)
-**Estado:** Propuesto para validación — no autorizado para desarrollo todavía.
+**Versión:** 0.5 — corregido y verificado contra el seed real (rol único, 24 permisos reales, presets exactos: ADMIN 24, GERENTE 21, operativos 7 c/u; lectura SÍ requiere permiso granular)
+**Depende de:** 01_PRODUCT_REQUIREMENTS.md v0.2, 02_ARCHITECTURE.md v0.3,
+03_DATABASE.md v0.3 (los cuatro documentos pasaron por auditoría técnica
+sistemática de contradicciones — ver sección P de este documento).
+**Estado:** CODE-READY: SÍ. Módulo 01 autorizado para desarrollo, sin
+salvedades pendientes.
 
 ---
 
@@ -18,8 +20,14 @@ pago) y **quién puede tocarlo**.
 
 ## B. Alcance
 
-- CRUD de: `companies`, `locations`, `users`, `roles`, `permissions`,
-  `role_permissions`, `user_roles`.
+- CRUD de: `companies`, `locations`, `users`, `user_locations` (autorización
+  usuario↔local; tabla agregada en auditoría Code-Ready, ver 03_DATABASE.md).
+- Gestión (no CRUD completo) de `roles`/`permissions`/`role_permissions`:
+  **aclarado en auditoría Code-Ready** — los 6 roles del sistema (ADMIN,
+  GERENTE, CAJERO, GARZÓN, COCINA, BODEGA) son un catálogo fijo, sembrado
+  automáticamente al crear la empresa. El Módulo 01 **no** incluye crear ni
+  eliminar roles, solo editar la matriz de permisos de los roles existentes
+  (excepto ADMIN, que no es editable). Ver sección N para el detalle del seed.
 - CRUD de: `categories`, `products`, `product_variants`, `modifier_groups`,
   `modifiers`, `product_modifiers`.
 - CRUD de: `tables`, `kitchen_stations`.
@@ -88,18 +96,29 @@ pago) y **quién puede tocarlo**.
 ### D.4 Gestión de Usuarios
 - **Objetivo:** crear y administrar usuarios del sistema.
 - **Campos:** nombre, email, contraseña (solo en creación / reseteo), estado,
-  roles asignados, locales autorizados.
-- **Tabla:** listado con nombre, email, roles, estado.
+  **rol asignado** (`role_id`, único — corregido tras auditoría post-Bloque 2
+  de frontend: un usuario tiene exactamente un rol, no varios; el texto
+  anterior de esta sección decía "roles asignados" en plural y prometía
+  `user_roles`, que nunca existió como tabla real), locales autorizados
+  (`user_locations` — tabla agregada en auditoría Code-Ready; antes de esa
+  corrección no existía ninguna tabla que modelara esta relación).
+- **Tabla:** listado con nombre, email, rol, estado.
 - **Filtros:** por rol, por estado, por local.
 - **Botones:** Nuevo usuario, Editar, Desactivar, Resetear contraseña.
 - **Validaciones:** email único por empresa; contraseña con mínimo 8
-  caracteres al crear/resetear; un usuario debe tener al menos un rol y al
-  menos un local autorizado.
+  caracteres al crear/resetear; **un usuario debe tener al menos un local
+  autorizado, sin excepción, incluido ADMIN** (cierre P.3/P.5 — se crea en la
+  misma transacción que el usuario).
 - **Mensajes de error:** "Este email ya está registrado"; "Debe asignar al
-  menos un rol"; "Debe asignar al menos un local".
-- **Permisos:** ADMIN. GERENTE puede crear/editar usuarios de su local
-  **excepto** asignar el rol ADMIN (un GERENTE no puede crearse a sí mismo ni
-  a otro un acceso mayor al suyo).
+  menos un rol"; "Debe asignar al menos un local"; "No puede asignar un local
+  que usted mismo no tiene autorizado".
+- **Permisos:** ADMIN administra usuarios y accesos de toda su empresa, sin
+  restricción de local. GERENTE puede crear/editar usuarios **solo de los
+  locales que él mismo tiene autorizados** (`user_locations` del GERENTE),
+  **excepto** asignar el rol ADMIN, y **excepto** autorizar a otro usuario un
+  local que el propio GERENTE no tenga autorizado (cierre P.3/P.5 — ambas
+  reglas se verifican en `application/`, nunca solo ocultando la opción en el
+  frontend).
 - **Auditoría:** creación, edición de roles/locales, desactivación, reseteo
   de contraseña (sin registrar la contraseña en sí, solo el evento).
 
@@ -242,7 +261,7 @@ Crear usuario
 ↓
 Datos básicos (nombre, email)
 ↓
-Asignar al menos un rol
+Asignar un rol (uno solo — ver corrección de D.4)
 ↓
 Asignar al menos un local
 ↓
@@ -273,14 +292,21 @@ Ahora sí procede
 ## F. Reglas de negocio
 
 1. Ninguna entidad de este módulo se elimina físicamente si tiene relación
-   con datos operativos (ventas, movimientos, comandas). Se desactiva
-   (`activo = false` o `deleted_at`), nunca se borra fila.
+   con datos operativos (ventas, movimientos, comandas). Se desactiva con
+   `activo = false`, nunca se borra fila. **Corregido en auditoría
+   Code-Ready:** no existe columna `deleted_at` en ninguna tabla de este
+   módulo; era una referencia a una convención que el resto de los documentos
+   nunca llegó a implementar.
 2. No puede quedar una empresa sin al menos un local activo, ni un local sin
    al menos un medio de pago activo — ambas reglas existen para que el
    sistema nunca quede en un estado en que sea operativamente imposible
    vender.
-3. Un usuario con rol GERENTE puede administrar usuarios de su(s) local(es)
-   pero nunca puede otorgar el rol ADMIN a nadie, ni a sí mismo.
+3. Un usuario con rol GERENTE puede administrar usuarios **solo de los
+   locales que él mismo tiene autorizados** (`user_locations`), nunca puede
+   otorgar el rol ADMIN a nadie ni a sí mismo, y nunca puede autorizar a otro
+   usuario un local que el propio GERENTE no tenga autorizado. ADMIN
+   administra usuarios y accesos de toda su empresa sin esta restricción de
+   local (cierre P.3/P.5).
 4. El precio de venta de un producto es editable en cualquier momento, pero
    una venta ya realizada **nunca** cambia de precio retroactivamente — esto
    ya está resuelto a nivel de diseño porque `order_items.precio_unitario`
@@ -298,6 +324,20 @@ Ahora sí procede
    (`activo` y `disponible`) — confirmar con GERENTE del restaurante real
    que este es el comportamiento esperado antes de construir el Módulo POS,
    porque de esto depende cómo se filtra el menú visible al garzón.
+7. **Aislamiento multi-tenant (nueva, auditoría Code-Ready):** todo caso de
+   uso de este módulo recibe `company_id` desde el JWT del usuario
+   autenticado, nunca desde el body o query del request, y lo aplica como
+   filtro obligatorio en cada query. Si el recurso solicitado (por ejemplo,
+   `PATCH /products/{id}` con un `id` de otra empresa) no pertenece a la
+   empresa del JWT, la respuesta es **404**, nunca 403 — confirmar
+   inexistencia en vez de confirmar existencia-en-otro-tenant. Esta regla
+   aplica a las 17 entidades del módulo sin excepción y debe estar cubierta
+   por tests (ver sección O).
+8. **Roles company-scoped (nueva, auditoría Code-Ready):** editar la matriz
+   de permisos de un rol (pantalla D.5) solo afecta la copia de ese rol
+   perteneciente a la empresa del usuario autenticado — nunca a otras
+   empresas. Ver 03_DATABASE.md §2 para el detalle de por qué `roles` necesitó
+   `company_id` propio.
 
 ---
 
@@ -322,6 +362,7 @@ GET    /api/v1/users/{id}
 PATCH  /api/v1/users/{id}
 POST   /api/v1/users/{id}/deactivate
 POST   /api/v1/users/{id}/reset-password
+PUT    /api/v1/users/{id}/locations   # reemplaza el set completo de locales autorizados
 
 GET    /api/v1/roles
 GET    /api/v1/roles/{id}/permissions
@@ -370,11 +411,12 @@ POST   /api/v1/pos-terminals
 ## H. Base de datos
 
 Tablas involucradas en este módulo (ya definidas y corregidas en
-`03_DATABASE.md`, secciones 2, 3, 4 parcial y 6 parcial):
-`companies, locations, users, roles, permissions, role_permissions,
-user_roles, categories, products, product_variants, modifier_groups,
-modifiers, product_modifiers, tables, kitchen_stations, payment_methods,
-pos_terminals, cancellation_reasons`.
+`03_DATABASE.md`, secciones 2, 3, 4 parcial y 6 parcial — **corregido: no
+existe `user_roles`, `users.role_id` es FK directa a un solo rol**):
+`companies, locations, users, user_locations, roles, permissions,
+role_permissions, categories, products, product_variants,
+modifier_groups, modifiers, product_modifiers, tables, kitchen_stations,
+payment_methods, pos_terminals, cancellation_reasons` — 19 tablas en total.
 
 Restricciones clave que este módulo debe implementar a nivel de base de datos
 (no solo de aplicación):
@@ -396,7 +438,7 @@ Restricciones clave que este módulo debe implementar a nivel de base de datos
 |---|---|---|---|
 | Editar empresa | Sí | No | No |
 | Crear/editar/desactivar local | Sí | No (solo lectura) | No |
-| Crear/editar usuario | Sí | Sí (sin otorgar ADMIN) | No |
+| Crear/editar usuario | Sí, toda la empresa | Sí, solo en sus locales autorizados, sin otorgar ADMIN ni locales que él mismo no tenga | No |
 | Editar matriz de permisos de roles | Sí | No | No |
 | CRUD categorías/productos/variantes/modificadores | Sí | Sí | Solo lectura |
 | CRUD mesas/estaciones/medios de pago/terminales | Sí | Sí | Solo lectura |
@@ -487,6 +529,22 @@ ENTONCES el sistema rechaza la operación.
 DADO cualquier edición de precio de un producto
 CUANDO se guarda el cambio
 ENTONCES queda un registro en audit_logs con el valor anterior y el nuevo.
+
+DADO un usuario nuevo sin ningún local asignado
+CUANDO se intenta guardar
+ENTONCES el sistema rechaza la operación con el mensaje "Debe asignar al
+  menos un local" (cierre P.3/P.5).
+
+DADO un GERENTE autorizado solo en el Local A
+CUANDO intenta autorizar a otro usuario en el Local B (donde el GERENTE no
+  tiene acceso)
+ENTONCES el sistema rechaza la operación, incluso si la envía directamente
+  contra la API (cierre P.3/P.5).
+
+DADO un usuario del Local A que consulta/edita un recurso con location_id
+  del Local B, en la misma empresa
+CUANDO no tiene una fila en user_locations para el Local B y no es ADMIN
+ENTONCES el sistema responde 404 (cierre P.3/P.5).
 ```
 
 ---
@@ -513,3 +571,327 @@ documento (flujo E, sección F, sección K, criterios de aceptación en L).
 **Fase 0: cerrada. Módulo 01: autorizado para desarrollo**, con el alcance
 estrictamente definido en la sección B de este documento — no se agregan
 funcionalidades fuera de lo aquí especificado.
+
+---
+
+## N. Datos semilla y estrategia de migraciones (nueva, auditoría Code-Ready)
+
+Esto no estaba definido y es exactamente el tipo de decisión que Codex no
+debe inventar por su cuenta.
+
+### N.1 Catálogo de permisos del Módulo 01
+
+**Corregido tras auditoría post-Bloque 2 de frontend — 24 códigos reales,
+no 22.** Extraído en vivo de `domain/permissions/catalog.py` por Codex,
+verificado contra `frontend/src/lib/permissions.ts` (coinciden). Este es el
+listado real y cerrado — no se agregan permisos nuevos sin actualizar este
+documento:
+
+| Grupo | Código | Descripción |
+|---|---|---|
+| Usuarios | `users.view` | Ver usuarios de la empresa |
+| | `users.create` | Crear usuarios |
+| | `users.edit` | Editar usuarios (rol y locales asignados) |
+| | `users.deactivate` | Desactivar usuarios |
+| | `users.reset_password` | Resetear contraseña de usuarios |
+| Roles y permisos | `roles.view` | Ver roles y su matriz de permisos |
+| | `roles.manage_permissions` | Editar la matriz de permisos por rol |
+| Empresa | `company.manage` | Ver y editar los datos de la empresa |
+| Locales | `locations.view` | Ver locales de la empresa |
+| | `locations.manage` | Crear, editar y desactivar locales |
+| Categorías | `categories.view` | Ver categorías de productos |
+| | `categories.manage` | Crear, editar y desactivar categorías |
+| Mesas | `tables.view` | Ver mesas de un local |
+| | `tables.manage` | Crear, editar y desactivar mesas |
+| Estaciones de cocina | `kitchen_stations.view` | Ver estaciones de cocina |
+| | `kitchen_stations.manage` | Crear y editar estaciones de cocina |
+| Medios de pago y terminales | `payment_methods.view` | Ver medios de pago |
+| | `payment_methods.manage` | Crear, editar y desactivar medios de pago |
+| | `pos_terminals.view` | Ver terminales de cobro |
+| | `pos_terminals.manage` | Crear, editar y desactivar terminales |
+| Productos | `products.view` | Ver productos, variantes y modificadores |
+| | `products.manage` | Crear/editar/activar/desactivar productos, variantes y modificadores asociados |
+| Grupos de modificadores | `modifier_groups.view` | Ver grupos de modificadores |
+| | `modifier_groups.manage` | Crear, editar y desactivar grupos y sus modificadores |
+
+**Confirmado tras auditoría post-Bloque 2 — la "Regla de lectura" original
+de este documento era incorrecta, no vestigial.** Codex verificó en estático
+(grep de los 63 usos de `require_permission`) y en runtime (test real que
+prueba un CAJERO recibiendo 403 en `GET /users` por falta de `users.view`)
+que los 10 códigos `.view` del catálogo se verifican de verdad en cada
+endpoint `GET` correspondiente. La lectura **sí requiere permiso granular**
+en este sistema — se elimina la "Regla de lectura" anterior, era una
+suposición de diseño que nunca se implementó así.
+
+### N.2 Datos de sistema vs. datos del restaurante
+
+**Datos de sistema (semilla obligatoria, migración de Alembic, iguales para
+todas las empresas):**
+- `permissions`: los 24 códigos reales de N.1, insertados en la primera
+  migración del Módulo 01.
+- `cancellation_reasons`: los 4 códigos fijos ya definidos en 03_DATABASE.md
+  §7 (`producto_preparado_insumos_usados`, `insumos_recuperables`,
+  `error_preparacion`, `otro`).
+
+**Datos de sistema sembrados por lógica de aplicación (no por migración
+estática), en el momento de crear una empresa nueva — decisión definitiva
+tras cierre P.3/P.5:**
+
+Las 6 filas de `roles` para esa `company_id`, cada una con un preset inicial
+de permisos **no vacío**, coherente con su responsabilidad. El seed se
+implementa como una función pura (`seed_default_roles(company_id)` en
+`application/companies/`), a partir de una constante versionada en código
+(no SQL disperso), para que sea reproducible y auditable como pediste.
+
+**Tabla de presets — CONFIRMADA contra el seed real (query directa a
+`role_permissions` en `gastroerp_test`, no solo lectura de código). Los
+números de la versión anterior de este documento (17/22/0) eran
+incorrectos: ADMIN nunca se contrastó tras la corrección a 24 códigos, y
+"17"/"0" eran estimaciones conceptuales que nunca se verificaron contra el
+preset real de `catalog.py`.**
+
+| Rol | Cantidad real | Permisos otorgados en el seed |
+|---|---|---|
+| ADMIN | 24 | Todos los permisos, y automáticamente cualquier permiso nuevo que agreguen módulos futuros (regla de sincronización, 02_ARCHITECTURE §3). |
+| GERENTE | 21 | Todos excepto `company.manage`, `locations.manage`, `roles.manage_permissions` (los 3 ADMIN-only ya cerrados en D.2/D.3/D.5): `users.view/create/edit/deactivate/reset_password`, `roles.view`, `locations.view`, y los `.view`/`.manage` completos de categorías, mesas, estaciones, medios de pago, terminales, productos y grupos de modificadores. |
+| CAJERO, GARZÓN, COCINA, BODEGA | 7 (idéntico entre los cuatro) | `categories.view, tables.view, kitchen_stations.view, payment_methods.view, pos_terminals.view, products.view, modifier_groups.view` — solo lectura operativa, sin `users.view`, `roles.view` ni `locations.view`. |
+
+**Corregido — por qué CAJERO/GARZÓN/COCINA/BODEGA NO están en 0 (el texto
+anterior de esta sección afirmaba que sí, era incorrecto):** como la lectura
+sí requiere permiso granular (corrección de N.1), estos cuatro roles
+necesitan sus 7 `.view` operativos solo para poder **consultar** el menú,
+las mesas y los catálogos del Módulo 01 — sin eso, ni siquiera podrían ver
+la carta o las mesas configuradas, que es información que van a necesitar
+apenas exista un POS. Lo que sigue diferido, y ahí sí se mantiene la lógica
+original, es el **preset operativo específico** (abrir caja, cobrar, tomar
+pedidos, cambiar estados de comanda, ajustar inventario) — esos permisos
+todavía no existen en el catálogo porque los módulos que los implementan
+(POS, Caja, Cocina/KDS, Inventario) no están especificados. La regla de
+sincronización sigue igual: cada módulo futuro agrega sus permisos nuevos al
+catálogo global y, en el mismo paso, se los otorga al rol correspondiente
+para cada empresa existente.
+
+**Preset diferido de CAJERO** (se activa al especificar el Módulo de Caja/POS):
+operaciones de caja, consulta de pedidos, cobros, medios de pago según
+función; sin permisos sobre maestros estructurales.
+
+**Preset diferido de GARZÓN** (se activa al especificar el Módulo POS):
+consulta de menú, consulta de mesas de sus locales autorizados, creación y
+modificación de pedidos según reglas del POS, envío de comandas, consulta de
+estado de sus pedidos; sin permisos sobre productos, precios, usuarios ni
+configuración.
+
+**Preset diferido de COCINA** (se activa al especificar el Módulo de
+Cocina/KDS): consulta de comandas/KDS, cambio de estados de preparación que
+correspondan a cocina, consulta de productos necesarios para preparar; sin
+acceso a configuración administrativa, caja ni gestión de usuarios.
+
+**Preset diferido de BODEGA** (se activa al especificar el Módulo de
+Inventario): gestión de inventario, recepciones, ajustes y movimientos
+autorizados para este rol; sin acceso a caja, usuarios ni configuración
+administrativa.
+
+**Datos del restaurante (creados por el usuario, no sembrados):**
+`companies`, `locations`, `users`, `categories`, `products`,
+`product_variants`, `modifier_groups`, `modifiers`, `tables`,
+`kitchen_stations`, `payment_methods`, `pos_terminals`.
+
+**Seed de desarrollo (solo para este entorno local, no para producción):**
+una migración/fixture separada, claramente marcada como `dev-only`, que crea
+una empresa de prueba + su primer usuario ADMIN (con su fila correspondiente
+en `user_locations` apuntando al primer local de esa empresa), para poder
+probar el login end-to-end sin pasar por un flujo de "alta de empresa" que el
+Módulo 01 no incluye (crear la primera empresa+admin del sistema es,
+deliberadamente, fuera de alcance de un CRUD — se resuelve por seed/script,
+no por pantalla).
+
+### N.3 Orden de migraciones
+
+Una sola migración para el Módulo 01, con las tablas en este orden de
+dependencia (cada una depende de que la anterior ya exista):
+`companies → locations → users → user_locations → roles → permissions →
+role_permissions → categories → kitchen_stations →
+payment_methods → pos_terminals → products → product_variants →
+modifier_groups → modifiers → product_modifiers → tables →
+cancellation_reasons`, seguida del seed de `permissions` y
+`cancellation_reasons` (N.2). No se generan migraciones separadas por
+pantalla ni por sprint — una migración cohesiva por módulo, tal como ya
+estableciste para el scaffold de Fase 1.
+
+---
+
+## O. Estrategia de tests obligatoria (nueva, auditoría Code-Ready)
+
+Ningún endpoint de este módulo se considera terminado (ver Definition of Done,
+01_PRODUCT_REQUIREMENTS §8) sin, como mínimo, esta cobertura:
+
+**Tests de dominio** (sin BD): validación de RUT con dígito verificador;
+cálculo de si una categoría formaría un ciclo; validación de
+`min_selecciones <= max_selecciones` en grupos de modificadores.
+
+**Tests de casos de uso** (`application/`, con infraestructura mockeada): por
+cada entidad, al menos un caso feliz y un caso de regla de negocio violada
+(ej. "crear producto sin categoría lanza error de validación", no un test
+que solo verifique que el endpoint responde 200).
+
+**Tests de API** (con base de datos de test real): un test por endpoint de
+escritura que confirme el contrato HTTP completo (status code, forma del
+JSON de respuesta, error 4xx en el caso negativo correspondiente).
+
+**Tests de permisos (obligatorio, no opcional):** por cada acción restringida
+por rol en la matriz de la sección I, al menos un test que confirme que un
+rol sin el permiso recibe 403, y uno que confirme que el rol correcto puede
+ejecutar la acción. Caso específico obligatorio: GERENTE intentando otorgar
+rol ADMIN debe fallar incluso golpeando la API directamente (ya está como
+criterio de aceptación en L, pero debe existir como test automatizado, no
+solo como criterio documentado).
+
+**Tests de constraints de base de datos:** SKU duplicado en la misma empresa
+rechazado a nivel de base de datos (no solo de aplicación — confirmar que el
+UNIQUE constraint existe); email duplicado igual; número de mesa duplicado
+por local igual.
+
+**Tests de aislamiento multi-tenant (obligatorio, nuevo en esta auditoría):**
+crear dos empresas de prueba en el mismo test; confirmar que el usuario de la
+empresa A recibe 404 al pedir un recurso (`GET /products/{id}`,
+`GET /users/{id}`, etc.) que pertenece a la empresa B; confirmar que editar la
+matriz de permisos de un rol en la empresa A no altera la matriz del rol del
+mismo nombre en la empresa B. Esta suite se agrega **antes** de dar por
+cerrado el Módulo 01, no se pospone — es la validación directa de la
+corrección de RBAC de esta auditoría.
+
+**Tests de autorización por local (obligatorio, cierre P.3/P.5):** un GERENTE
+autorizado solo en el Local A no puede leer ni escribir recursos del Local B
+de su propia empresa (404); un GERENTE no puede autorizar a otro usuario en
+un local que él mismo no tiene autorizado; un ADMIN sí puede operar sobre
+cualquier local de su empresa sin fila en `user_locations`; crear un usuario
+sin ningún local falla; desactivar el último local autorizado de un usuario
+falla.
+
+**Tests de seed reproducible (obligatorio, cierre P.3/P.5):** crear una
+empresa nueva y confirmar que quedan sembrados los 6 roles con exactamente
+los permisos definidos en la tabla de N.2 (21 para GERENTE, 24 para ADMIN, 7
+para cada uno de los otros cuatro) — un test de snapshot/lista exacta, no
+solo "tiene más de cero permisos".
+
+**Tests de casos negativos ya cubiertos como criterios de aceptación** en la
+sección L deben implementarse literalmente, uno por uno, no resumirse.
+
+---
+
+## P. Entrega de la auditoría Code-Ready
+
+### P.1 Lista de problemas encontrados
+
+1. Nombre de tipo de movimiento de inventario inconsistente entre documentos
+   (`CONSUMO_RECETA` vs `VENTA_CONSUMO_RECETA`).
+2. Convención de soft delete prometida (`eliminado_en/eliminado_por` o
+   `deleted_at/deleted_by`) que ninguna tabla real implementaba.
+3. Nombre de columna de tenant inconsistente (`tenant_id` en el texto de
+   02/03 vs `company_id`, el único que existe realmente en las tablas).
+4. Frase desactualizada sobre ruteo de cocina "por categoría/receta" cuando
+   la decisión final fue ruteo por producto.
+5. **Entidad faltante:** no existía tabla para "locales autorizados" por
+   usuario, aunque la pantalla D.4 la exigía como campo obligatorio.
+6. **Problema de aislamiento multi-tenant en RBAC:** `roles` era global sin
+   `company_id`, lo que habría permitido que el ADMIN de una empresa
+   modificara los roles de todas las demás empresas del sistema.
+7. Ausencia de definición de expiración/rotación de refresh token y de qué
+   ocurre con un JWT vigente si el usuario se desactiva.
+8. Ausencia de un catálogo concreto de códigos de permiso — la tabla
+   `permissions` se mencionaba constantemente sin nunca enumerarse.
+9. Ambigüedad sobre si los roles son creables por el usuario o un catálogo
+   fijo sembrado (nunca se dijo explícitamente).
+10. Tipos de movimiento de inventario `DEVOLUCION_COMPRA`, `DEVOLUCION_VENTA`
+    y `TRANSFERENCIA` sin columna de origen definida (`TRANSFERENCIA` sigue
+    sin resolver, documentado como deuda para el Módulo de Inventario).
+11. Falta de regla explícita de aislamiento por tenant a nivel de aplicación
+    (qué hacer cuando un request pide un recurso de otra empresa).
+
+### P.2 Lista de correcciones realizadas
+
+Todas aplicadas directamente en 01/02/03/04, no solo señaladas: unificación
+de nombres (1, 3, 4), corrección de la sección de soft delete en
+02_ARCHITECTURE (2), tabla nueva `user_locations` (5), `roles.company_id` +
+reescritura de la sección de seguridad de 02_ARCHITECTURE con la regla de
+aislamiento explícita (6, 11), sección 3.1 nueva sobre sesión/expiración/
+revocación (7), sección N nueva con el catálogo de permisos y la política
+de seed (8, 9), regla de integridad §10.6 documentando la deuda de
+`TRANSFERENCIA` (10).
+
+### P.3 Decisiones de negocio — CERRADO
+
+Ambas decisiones pendientes fueron resueltas por el Product Owner y ya están
+incorporadas al documento:
+
+1. **Reglas de `user_locations`:** mínimo un local por usuario (incluido
+   ADMIN), acceso limitado a locales autorizados salvo ADMIN, GERENTE no
+   puede administrar ni autorizar fuera de sus propios locales, aislamiento
+   por empresa innegociable incluso manipulando la API directamente,
+   verificación en `application/` — ver D.4, F.2-F.3, N, L y O actualizados.
+2. **Preset de permisos por rol:** ADMIN con todos los permisos actuales +
+   sincronización automática con permisos futuros; GERENTE con un subconjunto
+   (todo excepto lo ADMIN-only ya cerrado en D.2/D.3/D.5); CAJERO, GARZÓN,
+   COCINA y BODEGA con 0 permisos de Módulo 01 hoy (no tienen escritura sobre
+   configuración) pero con su preset operativo completo **documentado y
+   diferido** a cuando se especifiquen los módulos de Caja/POS/KDS/Inventario
+   — ver N.2 para el detalle exacto y la justificación de por qué no se
+   siembra hoy.
+
+### P.4 Riesgos técnicos / deuda técnica
+
+- RLS de PostgreSQL sigue sin implementarse (mitigado por la regla de
+  aislamiento explícita en `application/`, pero es una capa, no dos).
+- Refresh token stateless: revocar a todos los usuarios a la vez solo es
+  posible rotando `JWT_SECRET_KEY` (desloguea a todo el mundo). Aceptado
+  para el tamaño de equipo actual.
+- Ventana de hasta 60 minutos en que un usuario recién desactivado conserva
+  acceso con su access token vigente.
+- `TRANSFERENCIA` en `inventory_movements` sin modelo de datos — bloqueará
+  el diseño del Módulo de Inventario si no se resuelve antes de esa fase.
+- La regla de "categorías sin ciclos" no es expresable como constraint de
+  PostgreSQL; depende enteramente de tests (ya exigidos en la sección O).
+- **Nuevo (cierre P.3/P.5):** la regla de sincronización automática de
+  permisos nuevos hacia ADMIN (02_ARCHITECTURE §3) y la activación de los
+  presets diferidos de CAJERO/GARZÓN/COCINA/BODEGA (N.2) dependen de que cada
+  módulo futuro implemente correctamente ese paso de migración — si se
+  olvida, ADMIN quedaría sin un permiso nuevo o un rol operativo quedaría sin
+  su preset. Se documenta aquí para que quede como checklist obligatorio al
+  especificar cada módulo siguiente, no como algo que "ya quedó resuelto para
+  siempre".
+
+### P.5 Confirmación
+
+**CODE-READY: SÍ, sin salvedades pendientes.** Las dos correcciones
+estructurales (roles/user_locations) y la política de presets de permisos
+fueron aceptadas y aplicadas. No queda ninguna decisión de negocio abierta
+para el Módulo 01.
+
+---
+
+## AUTORIZACIÓN PREPARADA PARA CODEX
+
+Cuando confirmes P.3 y P.5, esto es lo que Codex debe implementar en el
+Módulo 01, en este orden, siguiendo el mismo patrón ya usado en `companies`/
+`locations` (modelo → migración → caso de uso → endpoint → test, un
+incremento validado a la vez, sin avanzar al siguiente sin confirmación):
+
+1. `users` + `user_locations` + autenticación (login, JWT access/refresh
+   según 02_ARCHITECTURE §3.1) + endpoint de salud ya existente sin tocar.
+2. `roles` (company-scoped) + `permissions` (seed de los 24 códigos reales
+   de N.1) + `role_permissions` (sin `user_roles` — `users.role_id` es FK
+   única) + lógica de seed de roles al crear empresa con los presets de N.2
+   una vez verificados contra el seed real (ADMIN todos, GERENTE subset, los otros
+   cuatro 7 cada uno) + RBAC obligatorio en `application/` (permission
+   checks + aislamiento por `company_id` y por `user_locations`, 404 en
+   cross-tenant y cross-local).
+3. `categories` (con validación de no-ciclo) + `kitchen_stations` +
+   `payment_methods` + `pos_terminals`.
+4. `products` + `product_variants` + `modifier_groups` + `modifiers` +
+   `product_modifiers`.
+5. `tables` + `cancellation_reasons` (seed).
+6. Suite de tests de aislamiento multi-tenant (sección O) como cierre del
+   módulo, antes de considerarlo terminado.
+
+No se implementa nada de esto todavía — queda preparado para tu autorización
+explícita, tal como pediste.
