@@ -1,6 +1,6 @@
 # GastroERP — Frontend del Módulo 01 (Especificación)
 
-**Versión:** 0.1
+**Versión:** 0.2 — Módulo 01 entregado completo (5 bloques), con deuda tecnica de variantes registrada
 **Depende de:** 01-04 (backend Módulo 01 completo, 114/114 tests, Incrementos
 1-3 implementados por Codex).
 **Nota de verificación obligatoria antes de implementar (no es un gap de
@@ -581,12 +581,14 @@ breakpoints.
 
 ## 14. Gaps y decisiones pendientes
 
-### A. LISTO PARA FRONTEND
+### A. LISTO PARA FRONTEND — ENTREGADO (cierre del Módulo 01, los 5 bloques)
 Empresa, Locales, Usuarios, Roles (lectura + edición de permisos por ADMIN),
 Categorías, Estaciones de cocina, Medios de pago, Terminales POS, Mesas,
-Productos + Variantes + Modificadores — asumiendo que la verificación de
-endpoints reales (nota inicial de este documento) no encuentra diferencias
-mayores.
+Productos + Variantes + Modificadores — las 13 pantallas construidas y
+validadas (156 tests backend / 169 tests frontend, sin regresiones). Falta
+únicamente el click-through manual final del Product Owner sobre las
+pantallas de los Bloques 3-5 (Locales/Empresa/Usuarios/Roles ya se
+validaron manualmente en el Bloque 1).
 
 ### B. MEJORA UX SIN CAMBIO DE BACKEND (diferidas a propósito, no ahora)
 - Editor visual de plano de mesas (drag-and-drop de posición X/Y) — se
@@ -596,6 +598,17 @@ mayores.
 - Modo oscuro.
 - Atajos de teclado avanzados para operación rápida (más relevante cuando
   exista POS).
+- **Nuevo (cierre Bloque 5):** los modificadores hoy se asocian solo a nivel
+  de producto, aunque el modelo de datos ya soporta `product_variant_id`
+  para asociarlos a una variante específica (ej. un modificador que solo
+  aplica a la variante "Grande"). La UI actual filtra siempre a nivel
+  producto — es una simplificación intencional del MVP, no un error; se
+  activa cuando exista un caso de negocio real que lo necesite.
+- **Nuevo (cierre Bloque 5):** las asociaciones producto↔grupo de
+  modificadores no traen el nombre del grupo embebido en la respuesta; el
+  frontend lo resuelve cruzando con el listado de grupos. Aceptable con los
+  volúmenes actuales (pocos grupos por empresa); si esto migra a paginación
+  real en el futuro, conviene que el backend embeba el nombre directamente.
 
 ### C. GAP DE API (bloquea o degrada la UX descrita, requiere resolución
 antes de implementar los pasos 5 y 8 del orden de implementación)
