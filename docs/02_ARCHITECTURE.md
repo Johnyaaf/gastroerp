@@ -1,6 +1,6 @@
 # GastroERP — Arquitectura
 
-**Versión:** 0.5 — excepción de paginación para catálogos de sistema fijos
+**Versión:** 0.6 — corregida convención real de testing (capa application nunca tuvo mocks)
 **Depende de:** 01_PRODUCT_REQUIREMENTS.md v0.2
 
 ---
@@ -312,12 +312,20 @@ tendría que haber adivinado:
 
 ## 4. Testing
 
+**Corregido tras verificación real durante el Módulo 02 Incremento 2:** el
+texto anterior de esta sección describía una capa "Application" con
+infraestructura mockeada que **nunca llegó a construirse** en el Módulo
+01 (`tests/application/` no tenía un solo test hasta que el Módulo 02 lo
+introdujo). No era una convención abandonada — nunca existió en la
+práctica. La convención real y consistente, verificada en el código, es
+PostgreSQL real en todas las capas:
+
 - Domain: tests unitarios puros (sin BD), cubren reglas de negocio (ej.
   cálculo de costo de receta, cálculo de varianza teórico vs real).
-- Application: tests con infraestructura mockeada, cubren orquestación de
-  casos de uso (ej. "vender producto con receta genera N movimientos de
-  inventario").
-- API: tests de integración con base de datos de test real (no mock), cubren
+- Application: casos de uso invocados directamente (sin pasar por HTTP),
+  contra PostgreSQL real — se distinguen de los tests de API en que no
+  atraviesan la capa `api/`, no en que usen mocks.
+- API: tests de integración con base de datos de test real, cubren
   contrato HTTP y reglas de tenant/permisos.
 - Aislamiento multi-tenant: suite específica que verifica que un tenant nunca
   puede leer ni escribir datos de otro (obligatoria antes de aceptar el
