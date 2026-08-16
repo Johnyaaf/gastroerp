@@ -1,6 +1,6 @@
 # GastroERP — Módulo 02: Ventas / POS / Órdenes / Comandas (Backend)
 
-**Versión:** 1.3 — corregido tras cierre de Incremento 2 (condición y disparador reales de servida)
+**Versión:** 1.5 — FINAL, backend completo. Documenta la cascada de cancelación de items al anular orden (implementada en Incremento 3, retro-documentada aquí)
 **Depende de:** `AUDITORIA_MODULO_02.md` (cerrada, decisiones A-L aprobadas),
 `01_PRODUCT_REQUIREMENTS.md`, `02_ARCHITECTURE.md`, `03_DATABASE.md`,
 `04_MODULE_01_SPEC.md` (patrón de estándar a replicar).
@@ -273,7 +273,18 @@ cancelado (con motivo — permiso según el estado de origen, ver §G/§O)
 5. **Cancelación de orden completa:** acción separada de cancelar un ítem
    individual. Requiere motivo (mismo catálogo `cancellation_reasons`),
    libera la mesa si `tipo = mesa`, permiso restringido (§G) por ser una
-   acción sensible.
+   acción sensible. **Cierre de una laguna real de esta especificación,
+   nunca escrita hasta ahora:** todo `order_item` que quede en estado no
+   terminal (`nuevo/recibido/en_preparacion/listo`) al momento de anular
+   la orden se cancela **en cascada, con el mismo `cancellation_reason_id`
+   de la orden** — no queda ningún ítem huérfano en un estado que ya no
+   tiene sentido porque su orden dejó de existir operativamente. Esta
+   regla se implementó y testeó (Incremento 3) antes de quedar escrita
+   aquí — decidida por diálogo directo con el Product Owner durante la
+   construcción, ahora retro-documentada para que no vuelva a perderse.
+   Los ítems ya `entregado` no se tocan — conservan su estado real, la
+   orden que los contenía simplemente queda `anulada` con historial
+   parcialmente servido.
 6. **Aislamiento por empresa y por local:** sin cambios respecto al patrón
    ya establecido — toda query filtra por `company_id` del JWT (404 en
    cross-tenant) y por `user_locations` cuando el recurso tiene
@@ -448,6 +459,10 @@ DADO una orden con un solo ítem, en cualquier estado no terminal
 CUANDO ese ítem se cancela (quedando la orden sin ningún ítem entregado)
 ENTONCES orders.estado_servicio NO pasa a SERVIDA — permanece en su
   estado anterior, porque no hay ningún ítem entregado.
+
+DADO una orden en estado SERVIDA
+CUANDO se agrega un ítem nuevo (decisión del Product Owner: permitido)
+ENTONCES orders.estado_servicio vuelve automáticamente a EN_PREPARACION.
 ```
 
 ---
