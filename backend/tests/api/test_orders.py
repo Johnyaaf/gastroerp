@@ -665,3 +665,139 @@ async def test_cancelar_el_ultimo_item_pendiente_dispara_servida(
 
     final_response = await client.get(f"/api/v1/orders/{order['id']}", headers=headers)
     assert final_response.json()["estado_servicio"] == "servida"
+
+
+# --------------------------------------------------------------------------
+# Incremento 3: anulación completa de orden (06_MODULE_02_SPEC.md §H, §J, §K).
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_cancelar_orden_tipo_mesa_la_anula_y_libera_la_mesa(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    table = await make_table(db_session, location)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    gerente, _ = await make_user(db_session, company, roles["GERENTE"], [location])
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+
+    order_response = await client.post(
+        "/api/v1/orders",
+        json={
+            "client_request_id": str(uuid.uuid4()),
+            "location_id": str(location.id),
+            "tipo": "mesa",
+            "table_id": str(table.id),
+        },
+        headers=auth_header_for(admin),
+    )
+    order_id = order_response.json()["id"]
+
+    response = await client.post(
+        f"/api/v1/orders/{order_id}/cancel",
+        json={"cancellation_reason_id": str(reason.id), "cancelacion_detalle": "Cliente se retiró"},
+        headers=auth_header_for(gerente),
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["estado_servicio"] == "anulada"
+    assert body["cancellation_reason_id"] == str(reason.id)
+    assert body["anulada_por"] is not None
+
+    table_response = await client.get("/api/v1/tables", params={"location_id": str(location.id)}, headers=auth_header_for(admin))
+    tables = table_response.json()["items"]
+    assert next(t for t in tables if t["id"] == str(table.id))["estado"] == "libre"
+
+
+@pytest.mark.asyncio
+async def test_cancelar_orden_cancela_items_no_terminales_en_cascada(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+
+    order = await _create_order_with_item(client, auth_header_for(admin), str(location.id), str(product.id))
+    item_id = order["items"][0]["id"]
+
+    response = await client.post(
+        f"/api/v1/orders/{order['id']}/cancel",
+        json={"cancellation_reason_id": str(reason.id)},
+        headers=auth_header_for(admin),
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["estado_servicio"] == "anulada"
+    assert len(body["items"]) == 1
+    assert body["items"][0]["id"] == item_id
+    assert body["items"][0]["estado"] == "cancelado"
+    assert body["items"][0]["cancellation_reason_id"] == str(reason.id)
+
+
+@pytest.mark.asyncio
+async def test_cancelar_orden_ya_anulada_da_409(client: AsyncClient, db_session: AsyncSession) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+
+    order_response = await client.post(
+        "/api/v1/orders",
+        json={"client_request_id": str(uuid.uuid4()), "location_id": str(location.id), "tipo": "mostrador"},
+        headers=auth_header_for(admin),
+    )
+    order_id = order_response.json()["id"]
+    await client.post(
+        f"/api/v1/orders/{order_id}/cancel",
+        json={"cancellation_reason_id": str(reason.id)},
+        headers=auth_header_for(admin),
+    )
+
+    response = await client.post(
+        f"/api/v1/orders/{order_id}/cancel",
+        json={"cancellation_reason_id": str(reason.id)},
+        headers=auth_header_for(admin),
+    )
+    assert response.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_agregar_item_a_orden_anulada_da_422(client: AsyncClient, db_session: AsyncSession) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+
+    order_response = await client.post(
+        "/api/v1/orders",
+        json={"client_request_id": str(uuid.uuid4()), "location_id": str(location.id), "tipo": "mostrador"},
+        headers=auth_header_for(admin),
+    )
+    order_id = order_response.json()["id"]
+    await client.post(
+        f"/api/v1/orders/{order_id}/cancel",
+        json={"cancellation_reason_id": str(reason.id)},
+        headers=auth_header_for(admin),
+    )
+
+    response = await client.post(
+        f"/api/v1/orders/{order_id}/items",
+        json={"client_request_id": str(uuid.uuid4()), "product_id": str(product.id), "cantidad": "1"},
+        headers=auth_header_for(admin),
+    )
+    assert response.status_code == 422

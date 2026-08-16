@@ -27,7 +27,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from gastroerp.application.auth.context import load_auth_context
 from gastroerp.application.orders import use_cases
-from gastroerp.application.orders.dto import CancelOrderItemInput, CreateOrderInput, CreateOrderItemInput
+from gastroerp.application.orders.dto import (
+    CancelOrderInput,
+    CancelOrderItemInput,
+    CreateOrderInput,
+    CreateOrderItemInput,
+)
 from gastroerp.domain.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from tests.conftest import (
     get_cancellation_reason,
@@ -808,4 +813,172 @@ async def test_cocina_no_tiene_permiso_para_cancelar_ningun_estado(db_session: A
             order.id,
             item.id,
             CancelOrderItemInput(cancellation_reason_id=reason.id),
+        )
+
+
+# --------------------------------------------------------------------------
+# Incremento 3: anulación completa de orden (06_MODULE_02_SPEC.md §F.5, §G).
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_cancelar_orden_tipo_mesa_libera_la_mesa(db_session: AsyncSession) -> None:
+    from gastroerp.domain.tables.models import Table
+
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    table = await make_table(db_session, location)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    admin_actor = await load_auth_context(db_session, admin.id)
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+
+    order = await use_cases.create_order(
+        db_session,
+        admin_actor,
+        CreateOrderInput(
+            client_request_id=uuid.uuid4(), location_id=location.id, tipo="mesa", table_id=table.id
+        ),
+    )
+    await db_session.refresh(table)
+    assert table.estado == "ocupada"
+
+    gerente, _ = await make_user(db_session, company, roles["GERENTE"], [location])
+    gerente_actor = await load_auth_context(db_session, gerente.id)
+
+    cancelled = await use_cases.cancel_order(
+        db_session,
+        gerente_actor,
+        order.id,
+        CancelOrderInput(cancellation_reason_id=reason.id, cancelacion_detalle="Cliente se retiró"),
+    )
+
+    assert cancelled.estado_servicio == "anulada"
+    assert cancelled.cancellation_reason_id == reason.id
+    assert cancelled.anulada_por == gerente.id
+    assert cancelled.anulada_en is not None
+
+    refreshed_table = await db_session.get(Table, table.id)
+    assert refreshed_table is not None
+    assert refreshed_table.estado == "libre"
+
+
+@pytest.mark.asyncio
+async def test_cancelar_orden_cancela_en_cascada_items_no_terminales(db_session: AsyncSession) -> None:
+    company, location, roles, actor, order, item_1 = await _company_with_order_and_item(db_session)
+
+    category = await make_category(db_session, company, nombre="Categoría 2")
+    from gastroerp.domain.products.models import Product as _Product
+
+    product_2 = _Product(
+        id=uuid.uuid4(),
+        company_id=company.id,
+        category_id=category.id,
+        kitchen_station_id=None,
+        nombre="Producto 2",
+        sku=f"SKU-{uuid.uuid4().hex[:8]}",
+        precio_venta=Decimal("500"),
+        tiene_receta=False,
+        requiere_preparacion=False,
+        activo=True,
+        disponible=True,
+    )
+    db_session.add(product_2)
+    await db_session.flush()
+    item_2 = await use_cases.add_item(
+        db_session,
+        actor,
+        order.id,
+        CreateOrderItemInput(client_request_id=uuid.uuid4(), product_id=product_2.id, cantidad=Decimal("1")),
+    )
+
+    # item_1 avanza a en_preparacion; item_2 queda 'nuevo'.
+    await use_cases.send_to_kitchen(db_session, actor, order.id, item_1.id)
+    await use_cases.update_kitchen_status(db_session, actor, order.id, item_1.id, "en_preparacion")
+
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+    await use_cases.cancel_order(
+        db_session, actor, order.id, CancelOrderInput(cancellation_reason_id=reason.id)
+    )
+
+    detail = await use_cases.get_order_detail(db_session, actor, order.id)
+    items_by_id = {i.id: i for i in detail.items}
+    assert items_by_id[item_1.id].estado == "cancelado"
+    assert items_by_id[item_1.id].cancellation_reason_id == reason.id
+    assert items_by_id[item_2.id].estado == "cancelado"
+    assert items_by_id[item_2.id].cancellation_reason_id == reason.id
+
+
+@pytest.mark.asyncio
+async def test_cancelar_orden_no_toca_items_ya_entregados(db_session: AsyncSession) -> None:
+    company, location, roles, actor, order, item = await _company_with_order_and_item(db_session)
+    await use_cases.send_to_kitchen(db_session, actor, order.id, item.id)
+    await use_cases.update_kitchen_status(db_session, actor, order.id, item.id, "en_preparacion")
+    await use_cases.update_kitchen_status(db_session, actor, order.id, item.id, "listo")
+    await use_cases.deliver_item(db_session, actor, order.id, item.id)
+
+    await db_session.refresh(order)
+    assert order.estado_servicio == "servida"
+
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+    cancelled_order = await use_cases.cancel_order(
+        db_session, actor, order.id, CancelOrderInput(cancellation_reason_id=reason.id)
+    )
+
+    assert cancelled_order.estado_servicio == "anulada"
+    detail = await use_cases.get_order_detail(db_session, actor, order.id)
+    assert detail.items[0].estado == "entregado"
+    assert detail.items[0].cancellation_reason_id is None
+
+
+@pytest.mark.asyncio
+async def test_cancelar_orden_recalcula_total_excluyendo_items_cancelados(db_session: AsyncSession) -> None:
+    company, location, roles, actor, order, item = await _company_with_order_and_item(
+        db_session, precio_venta=Decimal("1000")
+    )
+    await db_session.refresh(order)
+    assert order.total == Decimal("1000")
+
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+    cancelled_order = await use_cases.cancel_order(
+        db_session, actor, order.id, CancelOrderInput(cancellation_reason_id=reason.id)
+    )
+
+    assert cancelled_order.total == Decimal("0")
+
+
+@pytest.mark.asyncio
+async def test_cancelar_orden_ya_anulada_da_conflicto(db_session: AsyncSession) -> None:
+    company, location, roles, actor, order, item = await _company_with_order_and_item(db_session)
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+    await use_cases.cancel_order(db_session, actor, order.id, CancelOrderInput(cancellation_reason_id=reason.id))
+
+    with pytest.raises(ConflictError):
+        await use_cases.cancel_order(
+            db_session, actor, order.id, CancelOrderInput(cancellation_reason_id=reason.id)
+        )
+
+
+@pytest.mark.asyncio
+async def test_agregar_item_a_orden_anulada_es_rechazado(db_session: AsyncSession) -> None:
+    company, location, roles, actor, order, item = await _company_with_order_and_item(db_session)
+    category = await make_category(db_session, company, nombre="Categoría 2")
+    product_2 = await make_product(db_session, company, category, precio_venta=Decimal("500"))
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+    await use_cases.cancel_order(db_session, actor, order.id, CancelOrderInput(cancellation_reason_id=reason.id))
+
+    with pytest.raises(ValidationError):
+        await use_cases.add_item(
+            db_session,
+            actor,
+            order.id,
+            CreateOrderItemInput(
+                client_request_id=uuid.uuid4(), product_id=product_2.id, cantidad=Decimal("1")
+            ),
         )

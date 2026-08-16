@@ -11,6 +11,10 @@ escalonada por permiso (§O) — `required_cancellation_permission` es la
 usada tanto por los tests de este módulo como por
 `application/orders/use_cases.py::cancel_item`, para que ambos no puedan
 divergir.
+
+Incremento 3: se agrega la cancelabilidad de `orders.estado_servicio`
+(anulación de orden completa, `orders.cancel`) — cualquier estado no
+terminal (abierta/en_preparacion/servida).
 """
 
 ORDER_ITEM_STATES: tuple[str, ...] = (
@@ -86,3 +90,17 @@ def is_cancellable_in_progress(estado: str) -> bool:
     """True si `estado` solo es cancelable con `order_items.cancel_in_progress`
     (tramo en_preparacion/listo, exclusivo GERENTE/ADMIN)."""
     return required_cancellation_permission(estado) == "order_items.cancel_in_progress"
+
+
+ORDER_SERVICE_STATES: tuple[str, ...] = ("abierta", "en_preparacion", "servida", "anulada", "cerrada")
+
+# orders.cancel anula desde cualquier estado no terminal (§F.5, §G). anulada
+# y cerrada son terminales — cerrada nunca se produce en este módulo, pero
+# se excluye igual por completitud del enum.
+_CANCELLABLE_ORDER_SERVICE_STATES: frozenset[str] = frozenset({"abierta", "en_preparacion", "servida"})
+
+
+def is_order_cancellable(estado_servicio: str) -> bool:
+    """True si una orden en `estado_servicio` puede anularse por completo
+    (`orders.cancel`) — cualquier estado no terminal."""
+    return estado_servicio in _CANCELLABLE_ORDER_SERVICE_STATES

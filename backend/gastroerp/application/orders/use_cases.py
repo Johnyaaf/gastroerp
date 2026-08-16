@@ -1,9 +1,8 @@
 """
 Casos de uso de órdenes e ítems de orden — 06_MODULE_02_SPEC.md §D, §E, §F,
-§K. Incremento 2 del Módulo 02: transiciones de cocina/entrega
-(`nuevo→recibido→en_preparacion→listo→entregado`), recálculo automático de
-`orders.estado_servicio`, cancelación escalonada por permiso (§O), snapshot
-de precio de modificador, y validación producto-modificador.
+§K. Incremento 3 del Módulo 02: anulación completa de orden (`orders.cancel`,
+GERENTE/ADMIN), liberación de mesa, cancelación en cascada de los
+order_items no terminales que queden.
 
 Concurrencia (02_ARCHITECTURE.md §5.2, 06_MODULE_02_SPEC.md §F.1):
 - Apertura de mesa: `UPDATE tables ... WHERE estado = 'libre'` condicional.
@@ -26,6 +25,18 @@ Concurrencia (02_ARCHITECTURE.md §5.2, 06_MODULE_02_SPEC.md §F.1):
   excepción deliberada es la cancelación escalonada (`cancel_item`), que sí
   necesita leer el estado ANTES de decidir qué permiso exigir — ver el
   comentario en esa función sobre por qué esa lectura es segura ahí.
+- Anulación de orden (`cancel_order`): mismo `UPDATE ... WHERE
+  estado_servicio IN (...)` condicional — un segundo intento sobre una
+  orden ya anulada, o sobre una orden que otro dispositivo anuló primero,
+  falla con 409.
+- `add_item` ahora toma `SELECT ... FOR UPDATE` sobre la orden ANTES de
+  insertar el ítem (corrección de este incremento): antes leía
+  `estado_servicio` sin bloqueo, lo que permitía — bajo una carrera real
+  contra `cancel_order` — insertar un ítem "vivo" en una orden que, para el
+  momento del commit, ya estaba anulada. El `UPDATE` de `cancel_order`
+  toma el mismo lock de fila (todo `UPDATE` en Postgres lo hace,
+  explícito o no), así que ambas operaciones quedan serializadas por la
+  fila de la orden — ver el test de concurrencia dedicado.
 """
 
 import uuid
@@ -38,7 +49,12 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from gastroerp.application.auth.context import AuthContext
-from gastroerp.application.orders.dto import CancelOrderItemInput, CreateOrderInput, CreateOrderItemInput
+from gastroerp.application.orders.dto import (
+    CancelOrderInput,
+    CancelOrderItemInput,
+    CreateOrderInput,
+    CreateOrderItemInput,
+)
 from gastroerp.application.orders.shared import (
     assert_modifier_associated_with_product,
     get_location_in_scope,
@@ -285,7 +301,15 @@ async def add_item(
     if existing is not None:
         return existing
 
-    if order.estado_servicio == "anulada":
+    # Bloquea la fila de la orden ANTES de insertar el ítem (corrección
+    # Incremento 3): una lectura simple de `estado_servicio` acá dejaría
+    # una ventana de carrera contra `cancel_order` — el `UPDATE` de esa
+    # función toma el mismo lock de fila, así que ambas quedan
+    # serializadas y esta lectura ya ve el estado final, no uno obsoleto.
+    locked_order = (
+        await session.execute(select(Order).where(Order.id == order.id).with_for_update())
+    ).scalar_one()
+    if locked_order.estado_servicio == "anulada":
         raise ValidationError("No se pueden agregar ítems a una orden anulada")
 
     item = await _insert_item(session, actor, order, data)
@@ -388,6 +412,124 @@ async def cancel_item(
     )
     await session.commit()
     return item
+
+
+# --------------------------------------------------------------------------
+# Anulación de orden completa
+# --------------------------------------------------------------------------
+
+
+_CANCELLABLE_ORDER_SERVICE_STATES: tuple[str, ...] = ("abierta", "en_preparacion", "servida")
+
+
+async def cancel_order(
+    session: AsyncSession,
+    actor: AuthContext,
+    order_id: uuid.UUID,
+    data: CancelOrderInput,
+    ip: str | None = None,
+) -> Order:
+    """
+    Anulación completa de orden (06_MODULE_02_SPEC.md §F.5, §G:
+    `orders.cancel`, exclusivo GERENTE/ADMIN — verificado por la capa API,
+    no acá). Transaccional: anula la orden, libera la mesa si `tipo =
+    mesa`, y cancela en cascada cualquier `order_item` que siga en un
+    estado no terminal (decisión del Product Owner para este incremento:
+    dejarlos huérfanos en un estado "vivo" bajo una orden ya muerta sería
+    un dato inconsistente que ninguna pantalla/reporte futuro podría leer
+    con confianza).
+
+    Los ítems ya `entregado` NO se tocan — cancelar desde `entregado` sigue
+    sin tener ninguna vía en este módulo (§O), ni siquiera como efecto de
+    anular la orden completa.
+    """
+    order = await get_order_or_404(session, actor, order_id)
+
+    reason = await session.get(CancellationReason, data.cancellation_reason_id)
+    if reason is None:
+        raise NotFoundError("Motivo de cancelación no encontrado")
+
+    observed_estado = order.estado_servicio
+    stmt = (
+        update(Order)
+        .where(Order.id == order.id, Order.estado_servicio.in_(_CANCELLABLE_ORDER_SERVICE_STATES))
+        .values(
+            estado_servicio="anulada",
+            cancellation_reason_id=reason.id,
+            cancelacion_detalle=data.cancelacion_detalle,
+            anulada_en=func.now(),
+            anulada_por=actor.user_id,
+        )
+    )
+    result = await session.execute(stmt)
+    if result.rowcount != 1:
+        raise ConflictError("La orden no está en un estado que permita anularla")
+
+    await session.refresh(order)
+
+    if order.table_id is not None:
+        await session.execute(update(Table).where(Table.id == order.table_id).values(estado="libre"))
+
+    non_terminal_items_stmt = select(OrderItem).where(
+        OrderItem.order_id == order.id, OrderItem.estado.in_(_NON_TERMINAL_ITEM_STATES)
+    )
+    non_terminal_items = list((await session.execute(non_terminal_items_stmt)).scalars().all())
+    for item in non_terminal_items:
+        item_previous_estado = item.estado
+        item_stmt = (
+            update(OrderItem)
+            .where(OrderItem.id == item.id, OrderItem.estado == item_previous_estado)
+            .values(
+                estado="cancelado",
+                cancellation_reason_id=reason.id,
+                cancelacion_detalle=data.cancelacion_detalle,
+                cancelado_en=func.now(),
+            )
+        )
+        item_result = await session.execute(item_stmt)
+        if item_result.rowcount != 1:
+            # Otro dispositivo transicionó este ítem en el mismo instante
+            # (ej. cocina lo marcó "listo" justo antes de la cascada) — no
+            # aborta la anulación de la orden completa, la cascada es
+            # best-effort sobre el estado que cada ítem tenga en ESE
+            # momento; el ítem seguirá su propio camino normal después,
+            # que ya rechaza cualquier transición sobre una orden anulada
+            # por el resto de las funciones de este módulo.
+            continue
+        await write_order_audit(
+            session,
+            actor,
+            accion="order_item.cancel",
+            entidad="order_item",
+            entidad_id=item.id,
+            valor_anterior={"estado": item_previous_estado},
+            valor_nuevo={
+                "estado": "cancelado",
+                "cancellation_reason_id": str(reason.id),
+                "cancelacion_detalle": data.cancelacion_detalle,
+                "motivo": "orden anulada",
+            },
+            ip=ip,
+        )
+
+    await _recalculate_total(session, order.id)
+
+    await write_order_audit(
+        session,
+        actor,
+        accion="order.cancel",
+        entidad="order",
+        entidad_id=order.id,
+        valor_anterior={"estado_servicio": observed_estado},
+        valor_nuevo={
+            "estado_servicio": "anulada",
+            "cancellation_reason_id": str(reason.id),
+            "cancelacion_detalle": data.cancelacion_detalle,
+        },
+        ip=ip,
+    )
+    await session.commit()
+    return order
 
 
 # --------------------------------------------------------------------------

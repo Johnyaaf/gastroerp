@@ -500,9 +500,46 @@ async def test_cancelar_desde_entregado_rechazado_para_todos_los_roles(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "role_code,expected_status",
+    [
+        ("ADMIN", 200),
+        ("GERENTE", 200),
+        ("CAJERO", 403),
+        ("GARZON", 403),
+        ("COCINA", 403),
+    ],
+)
+async def test_orders_cancel_permisos_por_rol(
+    client: AsyncClient, db_session: AsyncSession, role_code: str, expected_status: int
+) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    actor_user, _ = await make_user(db_session, company, roles[role_code], [location])
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+
+    order_response = await client.post(
+        "/api/v1/orders",
+        json={"client_request_id": str(uuid.uuid4()), "location_id": str(location.id), "tipo": "mostrador"},
+        headers=auth_header_for(admin),
+    )
+    order_id = order_response.json()["id"]
+
+    response = await client.post(
+        f"/api/v1/orders/{order_id}/cancel",
+        json={"cancellation_reason_id": str(reason.id)},
+        headers=auth_header_for(actor_user),
+    )
+    assert response.status_code == expected_status
+
+
+@pytest.mark.asyncio
 async def test_orders_cancel_no_esta_asignado_a_cajero_ni_garzon(db_session: AsyncSession) -> None:
-    """`orders.cancel` no tiene endpoint todavía (Incremento 3) — se verifica
-    a nivel de preset, que es lo único observable en este incremento."""
+    """Verificación redundante a nivel de preset (además de la verificación
+    real de endpoint de arriba), documentando la matriz completa de §G."""
     company = await make_company(db_session)
     roles = await seed_company(db_session, company)
 

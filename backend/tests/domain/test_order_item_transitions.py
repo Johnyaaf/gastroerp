@@ -1,16 +1,18 @@
 """
-Matriz completa de transiciones de order_items (06_MODULE_02_SPEC.md §E, §J,
-§O): adyacencia de estados de cocina/entrega, y permiso requerido para
-cancelar desde cada estado.
+Matriz completa de transiciones de order_items y orders (06_MODULE_02_SPEC.md
+§E, §J, §O): adyacencia de estados de cocina/entrega, permiso requerido para
+cancelar un ítem desde cada estado, y cancelabilidad de la orden completa.
 """
 
 import pytest
 
 from gastroerp.domain.orders.transitions import (
     ORDER_ITEM_STATES,
+    ORDER_SERVICE_STATES,
     is_adjacent_transition,
     is_cancellable_in_progress,
     is_cancellable_in_simple_flow,
+    is_order_cancellable,
     prerequisite_state,
     required_cancellation_permission,
 )
@@ -137,3 +139,33 @@ def test_is_cancellable_in_simple_flow(estado: str, esperado: bool) -> None:
 )
 def test_is_cancellable_in_progress(estado: str, esperado: bool) -> None:
     assert is_cancellable_in_progress(estado) is esperado
+
+
+# --------------------------------------------------------------------------
+# Cancelabilidad de la orden completa (orders.cancel, Incremento 3)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "estado_servicio,esperado",
+    [
+        ("abierta", True),
+        ("en_preparacion", True),
+        ("servida", True),
+        ("anulada", False),
+        ("cerrada", False),
+    ],
+)
+def test_is_order_cancellable(estado_servicio: str, esperado: bool) -> None:
+    assert is_order_cancellable(estado_servicio) is esperado
+
+
+def test_is_order_cancellable_cubre_todos_los_estados_del_dominio() -> None:
+    evaluated = {estado: is_order_cancellable(estado) for estado in ORDER_SERVICE_STATES}
+    assert evaluated == {
+        "abierta": True,
+        "en_preparacion": True,
+        "servida": True,
+        "anulada": False,
+        "cerrada": False,
+    }

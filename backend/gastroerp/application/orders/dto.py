@@ -26,3 +26,9 @@ class CreateOrderInput:
 class CancelOrderItemInput:
     cancellation_reason_id: uuid.UUID
     cancelacion_detalle: str | None = None
+
+
+@dataclass(frozen=True)
+class CancelOrderInput:
+    cancellation_reason_id: uuid.UUID
+    cancelacion_detalle: str | None = None

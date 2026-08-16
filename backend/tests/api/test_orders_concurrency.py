@@ -34,14 +34,19 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from gastroerp.application.auth.context import load_auth_context
 from gastroerp.application.orders import use_cases
-from gastroerp.application.orders.dto import CancelOrderItemInput, CreateOrderInput, CreateOrderItemInput
+from gastroerp.application.orders.dto import (
+    CancelOrderInput,
+    CancelOrderItemInput,
+    CreateOrderInput,
+    CreateOrderItemInput,
+)
 from gastroerp.core.config import get_settings
 from gastroerp.domain.cancellation_reasons.models import CancellationReason
 from gastroerp.domain.categories.models import Category
 from gastroerp.domain.companies.models import Company
-from gastroerp.domain.errors import ConflictError, ForbiddenError
+from gastroerp.domain.errors import ConflictError, ForbiddenError, ValidationError
 from gastroerp.domain.locations.models import Location
-from gastroerp.domain.orders.models import OrderItem
+from gastroerp.domain.orders.models import Order, OrderItem
 from gastroerp.domain.products.models import Product
 from gastroerp.domain.roles.models import Role
 from gastroerp.domain.tables.models import Table
@@ -432,3 +437,89 @@ async def test_cancelacion_de_garzon_nunca_gana_una_carrera_contra_transicion_a_
         assert item.estado == "en_preparacion"
         assert "kitchen_ok" in results
         assert "cancel_ok" not in results
+
+
+@pytest.mark.asyncio
+async def test_anular_orden_compite_con_agregar_item_sin_dejar_estado_inconsistente(real_seed) -> None:
+    """
+    Incremento 3, caso de concurrencia pedido explícitamente: anular una
+    orden mientras otro dispositivo intenta agregar un ítem simultáneamente.
+
+    `add_item` toma `SELECT ... FOR UPDATE` sobre la orden antes de
+    insertar (corrección de este incremento) y `cancel_order` hace su
+    `UPDATE` sobre la misma fila — ambas quedan serializadas por el lock de
+    fila de Postgres. Dos resultados finales son válidos, y se verifica que
+    NUNCA ocurre un tercero (un ítem 'nuevo' vivo bajo una orden anulada):
+
+    (a) `add_item` gana la carrera: el ítem se inserta ANTES de que la
+        orden se anule; `cancel_order` la anula igual y cancela ese ítem en
+        cascada (queda 'cancelado', no 'nuevo').
+    (b) `cancel_order` gana la carrera: la orden queda anulada antes de que
+        `add_item` intente insertar; `add_item` es rechazado (422/
+        ValidationError), el ítem nunca llega a existir.
+    """
+    engine, session_factory, company_id, location_id, table_id, product_id, user_id, reason_id, admin_user_id = (
+        real_seed
+    )
+
+    async with session_factory() as session:
+        actor = await load_auth_context(session, admin_user_id)
+        order = await use_cases.create_order(
+            session,
+            actor,
+            CreateOrderInput(client_request_id=uuid.uuid4(), location_id=location_id, tipo="mostrador"),
+        )
+        order_id = order.id
+
+    new_item_client_request_id = uuid.uuid4()
+
+    async def _cancel_order() -> str:
+        async with session_factory() as session:
+            actor = await load_auth_context(session, admin_user_id)
+            try:
+                await use_cases.cancel_order(
+                    session, actor, order_id, CancelOrderInput(cancellation_reason_id=reason_id)
+                )
+                return "cancel_ok"
+            except ConflictError:
+                return "cancel_conflict"
+
+    async def _add_item() -> str:
+        async with session_factory() as session:
+            actor = await load_auth_context(session, admin_user_id)
+            try:
+                await use_cases.add_item(
+                    session,
+                    actor,
+                    order_id,
+                    CreateOrderItemInput(
+                        client_request_id=new_item_client_request_id,
+                        product_id=product_id,
+                        cantidad=Decimal("1"),
+                    ),
+                )
+                return "add_ok"
+            except ValidationError:
+                return "add_rejected"
+
+    results = await asyncio.gather(_cancel_order(), _add_item())
+
+    async with session_factory() as session:
+        order = await session.get(Order, order_id)
+        assert order is not None
+        assert order.estado_servicio == "anulada"
+
+        items_stmt = select(OrderItem).where(OrderItem.order_id == order_id)
+        items = list((await session.execute(items_stmt)).scalars().all())
+
+    assert "cancel_ok" in results  # la orden siempre termina anulada en este escenario
+
+    if "add_ok" in results:
+        # (a): el ítem se insertó antes de la anulación -- debe haber sido
+        # cancelado en cascada, nunca quedar 'nuevo'.
+        assert len(items) == 1
+        assert items[0].estado == "cancelado"
+    else:
+        # (b): add_item perdió la carrera -- el ítem nunca se creó.
+        assert "add_rejected" in results
+        assert len(items) == 0

@@ -1,8 +1,6 @@
 """
-Endpoints de órdenes e ítems de orden (06_MODULE_02_SPEC.md §H). Incremento 2
-del Módulo 02: envío a comanda, estados de cocina, entrega, y cancelación
-escalonada. Anulación de orden completa es el Incremento 3 — sin ruta
-todavía.
+Endpoints de órdenes e ítems de orden (06_MODULE_02_SPEC.md §H). Incremento 3
+del Módulo 02: anulación completa de orden — cierra el backend del módulo.
 """
 
 import uuid
@@ -17,7 +15,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from gastroerp.api.v1.pagination import Page, PaginationParams, pagination_params
 from gastroerp.application.auth.context import AuthContext
 from gastroerp.application.orders import use_cases
-from gastroerp.application.orders.dto import CancelOrderItemInput, CreateOrderInput, CreateOrderItemInput
+from gastroerp.application.orders.dto import (
+    CancelOrderInput,
+    CancelOrderItemInput,
+    CreateOrderInput,
+    CreateOrderItemInput,
+)
 from gastroerp.application.orders.use_cases import OrderDetail, OrderItemModifierDetail
 from gastroerp.core.security import require_any_permission, require_permission
 from gastroerp.domain.orders.models import Order, OrderItem
@@ -44,6 +47,11 @@ class OrderCreateRequest(BaseModel):
 
 
 class OrderItemCancelRequest(BaseModel):
+    cancellation_reason_id: uuid.UUID
+    cancelacion_detalle: str | None = None
+
+
+class OrderCancelRequest(BaseModel):
     cancellation_reason_id: uuid.UUID
     cancelacion_detalle: str | None = None
 
@@ -309,3 +317,20 @@ async def cancel_item(
     item = await use_cases.cancel_item(session, auth, order_id, item_id, data, ip=_client_ip(request))
     detail = await use_cases.get_order_detail(session, auth, order_id)
     return OrderItemResponse.from_model(item, detail.modifiers_by_item.get(item.id, []))
+
+
+@router.post("/{order_id}/cancel", response_model=OrderDetailResponse)
+async def cancel_order(
+    order_id: uuid.UUID,
+    payload: OrderCancelRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_permission("orders.cancel")),
+    session: AsyncSession = Depends(get_db_session),
+) -> OrderDetailResponse:
+    data = CancelOrderInput(
+        cancellation_reason_id=payload.cancellation_reason_id,
+        cancelacion_detalle=payload.cancelacion_detalle,
+    )
+    await use_cases.cancel_order(session, auth, order_id, data, ip=_client_ip(request))
+    detail = await use_cases.get_order_detail(session, auth, order_id)
+    return OrderDetailResponse.from_detail(detail)
