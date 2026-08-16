@@ -11,6 +11,11 @@ import { LocalesPage } from '@/pages/LocalesPage'
 import { UsuariosPage } from '@/pages/UsuariosPage'
 import { UsuarioFormPage } from '@/pages/UsuarioFormPage'
 import { RolesPage } from '@/pages/RolesPage'
+import { CategoriasPage } from '@/pages/CategoriasPage'
+import { EstacionesPage } from '@/pages/EstacionesPage'
+import { MediosDePagoPage } from '@/pages/MediosDePagoPage'
+import { TerminalesPage } from '@/pages/TerminalesPage'
+import { MotivosCancelacionPage } from '@/pages/MotivosCancelacionPage'
 import { ForbiddenPage } from '@/pages/ForbiddenPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
 
@@ -80,6 +85,40 @@ export default function App() {
                 </PermissionRoute>
               }
             />
+            <Route
+              path="categorias"
+              element={
+                <PermissionRoute permission="categories.view">
+                  <CategoriasPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="estaciones"
+              element={
+                <PermissionRoute permission="kitchen_stations.view">
+                  <EstacionesPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="medios-de-pago"
+              element={
+                <PermissionRoute permission="payment_methods.view">
+                  <MediosDePagoPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="terminales"
+              element={
+                <PermissionRoute permission="pos_terminals.view">
+                  <TerminalesPage />
+                </PermissionRoute>
+              }
+            />
+            {/* Sin PermissionRoute: catálogo de sistema, cualquier usuario autenticado lo puede ver (§2.0). */}
+            <Route path="motivos-cancelacion" element={<MotivosCancelacionPage />} />
           </Route>
 
           <Route path="/404" element={<NotFoundPage />} />

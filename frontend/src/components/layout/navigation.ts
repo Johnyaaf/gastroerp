@@ -1,22 +1,40 @@
-import { Building2, LayoutDashboard, MapPin, ShieldCheck, Users, type LucideIcon } from 'lucide-react'
+import {
+  Ban,
+  Building2,
+  ChefHat,
+  CreditCard,
+  LayoutDashboard,
+  MapPin,
+  ShieldCheck,
+  Tags,
+  Users,
+  Wallet,
+  type LucideIcon,
+} from 'lucide-react'
 
 /**
  * Navegación del sidebar. Se amplía a medida que se construyen las
  * pantallas de 04_MODULE_01_SPEC.md §D, no antes (Bloque 1: Empresa y
- * Locales; Bloque 2: Usuarios y Roles/permisos; el resto del grupo
- * "Configuración" de 05_FRONTEND_MODULE_01_SPEC.md §1 llega en incrementos
- * futuros).
+ * Locales; Bloque 2: Usuarios y Roles/permisos; Bloque 3: Categorías,
+ * Estaciones, Medios de pago, Terminales, Motivos de cancelación; el resto
+ * del grupo "Configuración" de 05_FRONTEND_MODULE_01_SPEC.md §1 — Mesas,
+ * Productos — llega en incrementos futuros).
  */
 export interface NavItem {
   label: string
   to: string
   icon: LucideIcon
-  /** Si se define, el ítem solo se muestra a usuarios con este permiso exacto (resuelto server-side vía /auth/me). */
+  /** Si se define, el ítem solo se muestra a usuarios con este permiso exacto (resuelto server-side vía /auth/me). Sin definir = visible para cualquier usuario autenticado. */
   permission?: string
 }
 
 export const NAV_ITEMS: NavItem[] = [
   { label: 'Dashboard', to: '/', icon: LayoutDashboard },
+  { label: 'Categorías', to: '/categorias', icon: Tags, permission: 'categories.view' },
+  { label: 'Estaciones de cocina', to: '/estaciones', icon: ChefHat, permission: 'kitchen_stations.view' },
+  { label: 'Medios de pago', to: '/medios-de-pago', icon: Wallet, permission: 'payment_methods.view' },
+  { label: 'Terminales POS', to: '/terminales', icon: CreditCard, permission: 'pos_terminals.view' },
+  { label: 'Motivos de cancelación', to: '/motivos-cancelacion', icon: Ban },
   { label: 'Empresa', to: '/empresa', icon: Building2, permission: 'company.manage' },
   { label: 'Locales', to: '/locales', icon: MapPin, permission: 'locations.view' },
   { label: 'Usuarios', to: '/usuarios', icon: Users, permission: 'users.view' },

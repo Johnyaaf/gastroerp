@@ -145,6 +145,12 @@ export interface PosTerminalResponse {
   activo: boolean;
 }
 
+export interface CancellationReasonResponse {
+  id: string;
+  codigo: string;
+  nombre: string;
+}
+
 export interface ModifierGroupResponse {
   id: string;
   company_id: string;

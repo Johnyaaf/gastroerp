@@ -12,12 +12,14 @@
  */
 import { apiRequest } from './client'
 import type {
+  CancellationReasonResponse,
   CategoryResponse,
   CompanyResponse,
   KitchenStationResponse,
   LocationResponse,
   Page,
   PaymentMethodResponse,
+  PosTerminalResponse,
   ProductResponse,
   RoleResponse,
   UserResponse,
@@ -134,11 +136,128 @@ export const updateRolePermissions = (roleId: string, permissions: string[]): Pr
 export const listCategories = (params?: ListParams): Promise<Page<CategoryResponse>> =>
   apiRequest(withQuery('/categories', params))
 
+export interface CreateCategoryPayload {
+  nombre: string
+  parent_id?: string | null
+  orden?: number
+}
+
+export interface UpdateCategoryPayload {
+  nombre?: string
+  parent_id?: string | null
+  orden?: number
+}
+
+export const createCategory = (payload: CreateCategoryPayload): Promise<CategoryResponse> =>
+  apiRequest('/categories', { method: 'POST', body: payload })
+
+export const updateCategory = (id: string, payload: UpdateCategoryPayload): Promise<CategoryResponse> =>
+  apiRequest(`/categories/${id}`, { method: 'PATCH', body: payload })
+
+export const deactivateCategory = (id: string): Promise<CategoryResponse> =>
+  apiRequest(`/categories/${id}/deactivate`, { method: 'POST' })
+
+export const activateCategory = (id: string): Promise<CategoryResponse> =>
+  apiRequest(`/categories/${id}/activate`, { method: 'POST' })
+
 export const listProducts = (params?: ListParams): Promise<Page<ProductResponse>> =>
   apiRequest(withQuery('/products', params))
 
-export const listKitchenStations = (params?: ListParams): Promise<Page<KitchenStationResponse>> =>
-  apiRequest(withQuery('/kitchen-stations', params))
+export interface ListKitchenStationsParams extends ListParams {
+  location_id?: string
+}
+
+export const listKitchenStations = (
+  params?: ListKitchenStationsParams,
+): Promise<Page<KitchenStationResponse>> => apiRequest(withQuery('/kitchen-stations', params))
+
+export interface CreateKitchenStationPayload {
+  location_id: string
+  nombre: string
+}
+
+export interface UpdateKitchenStationPayload {
+  nombre?: string
+  /** Único mecanismo real de (des)activación de estaciones: no existe endpoint dedicado (ver informe). */
+  activo?: boolean
+}
+
+export const createKitchenStation = (
+  payload: CreateKitchenStationPayload,
+): Promise<KitchenStationResponse> => apiRequest('/kitchen-stations', { method: 'POST', body: payload })
+
+export const updateKitchenStation = (
+  id: string,
+  payload: UpdateKitchenStationPayload,
+): Promise<KitchenStationResponse> =>
+  apiRequest(`/kitchen-stations/${id}`, { method: 'PATCH', body: payload })
 
 export const listPaymentMethods = (params?: ListParams): Promise<Page<PaymentMethodResponse>> =>
   apiRequest(withQuery('/payment-methods', params))
+
+export interface CreatePaymentMethodPayload {
+  nombre: string
+  tipo: string
+}
+
+export interface UpdatePaymentMethodPayload {
+  nombre?: string
+  tipo?: string
+}
+
+export const createPaymentMethod = (payload: CreatePaymentMethodPayload): Promise<PaymentMethodResponse> =>
+  apiRequest('/payment-methods', { method: 'POST', body: payload })
+
+export const updatePaymentMethod = (
+  id: string,
+  payload: UpdatePaymentMethodPayload,
+): Promise<PaymentMethodResponse> => apiRequest(`/payment-methods/${id}`, { method: 'PATCH', body: payload })
+
+export const deactivatePaymentMethod = (id: string): Promise<PaymentMethodResponse> =>
+  apiRequest(`/payment-methods/${id}/deactivate`, { method: 'POST' })
+
+export const activatePaymentMethod = (id: string): Promise<PaymentMethodResponse> =>
+  apiRequest(`/payment-methods/${id}/activate`, { method: 'POST' })
+
+export interface ListPosTerminalsParams extends ListParams {
+  location_id?: string
+}
+
+export const listPosTerminals = (params?: ListPosTerminalsParams): Promise<Page<PosTerminalResponse>> =>
+  apiRequest(withQuery('/pos-terminals', params))
+
+export interface CreatePosTerminalPayload {
+  location_id: string
+  nombre: string
+  proveedor?: string | null
+  codigo_comercio?: string | null
+}
+
+export interface UpdatePosTerminalPayload {
+  nombre?: string
+  proveedor?: string | null
+  codigo_comercio?: string | null
+}
+
+export const createPosTerminal = (payload: CreatePosTerminalPayload): Promise<PosTerminalResponse> =>
+  apiRequest('/pos-terminals', { method: 'POST', body: payload })
+
+export const updatePosTerminal = (
+  id: string,
+  payload: UpdatePosTerminalPayload,
+): Promise<PosTerminalResponse> => apiRequest(`/pos-terminals/${id}`, { method: 'PATCH', body: payload })
+
+export const deactivatePosTerminal = (id: string): Promise<PosTerminalResponse> =>
+  apiRequest(`/pos-terminals/${id}/deactivate`, { method: 'POST' })
+
+export const activatePosTerminal = (id: string): Promise<PosTerminalResponse> =>
+  apiRequest(`/pos-terminals/${id}/activate`, { method: 'POST' })
+
+/**
+ * GET /cancellation-reasons devuelve un array plano, no el sobre `Page<T>`
+ * — única excepción real a la convención de paginación del proyecto,
+ * consistente con ser un catálogo de sistema de 4 filas fijas que nunca
+ * necesitará paginarse (ver informe).
+ */
+export const listCancellationReasons = (): Promise<CancellationReasonResponse[]> =>
+  apiRequest('/cancellation-reasons')
