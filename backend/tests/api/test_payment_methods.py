@@ -118,3 +118,108 @@ async def test_garzon_no_puede_crear_terminal(
         headers=auth_header_for(garzon),
     )
     assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_gerente_no_puede_crear_terminal_en_local_fuera_de_su_alcance(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Aislamiento por local (02_ARCHITECTURE.md 'Aislamiento por local vía
+    user_locations'): corregido aquí como deuda técnica — antes solo se
+    validaba `company_id`, mismo criterio ya aplicado en `locations`,
+    `orders`, `tables` y `kitchen_stations`."""
+    company = await make_company(db_session)
+    location_autorizado = await make_location(db_session, company, nombre="Local Autorizado")
+    location_ajeno = await make_location(db_session, company, nombre="Local Ajeno")
+    roles = await seed_company(db_session, company)
+    gerente, _ = await make_user(db_session, company, roles["GERENTE"], [location_autorizado])
+
+    response = await client.post(
+        "/api/v1/pos-terminals",
+        json={"location_id": str(location_ajeno.id), "nombre": "Terminal 1"},
+        headers=auth_header_for(gerente),
+    )
+    assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_gerente_no_puede_editar_terminal_de_local_fuera_de_su_alcance(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company = await make_company(db_session)
+    location_autorizado = await make_location(db_session, company, nombre="Local Autorizado")
+    location_ajeno = await make_location(db_session, company, nombre="Local Ajeno")
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location_ajeno])
+    gerente, _ = await make_user(db_session, company, roles["GERENTE"], [location_autorizado])
+
+    create_response = await client.post(
+        "/api/v1/pos-terminals",
+        json={"location_id": str(location_ajeno.id), "nombre": "Terminal 1"},
+        headers=auth_header_for(admin),
+    )
+    terminal_id = create_response.json()["id"]
+
+    response = await client.patch(
+        f"/api/v1/pos-terminals/{terminal_id}",
+        json={"nombre": "Terminal Renombrada"},
+        headers=auth_header_for(gerente),
+    )
+    assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_listar_terminales_se_filtra_a_los_locales_autorizados_del_usuario(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company = await make_company(db_session)
+    location_autorizado = await make_location(db_session, company, nombre="Local Autorizado")
+    location_ajeno = await make_location(db_session, company, nombre="Local Ajeno")
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(
+        db_session, company, roles["ADMIN"], [location_autorizado, location_ajeno]
+    )
+    gerente, _ = await make_user(db_session, company, roles["GERENTE"], [location_autorizado])
+
+    await client.post(
+        "/api/v1/pos-terminals",
+        json={"location_id": str(location_autorizado.id), "nombre": "Terminal Autorizada"},
+        headers=auth_header_for(admin),
+    )
+    await client.post(
+        "/api/v1/pos-terminals",
+        json={"location_id": str(location_ajeno.id), "nombre": "Terminal Ajena"},
+        headers=auth_header_for(admin),
+    )
+
+    response = await client.get("/api/v1/pos-terminals", headers=auth_header_for(gerente))
+    assert response.status_code == 200
+    body = response.json()
+    assert body["total"] == 1
+    assert body["items"][0]["location_id"] == str(location_autorizado.id)
+
+
+@pytest.mark.asyncio
+async def test_admin_lista_terminales_de_todos_los_locales_sin_restriccion(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company = await make_company(db_session)
+    location_1 = await make_location(db_session, company, nombre="Local 1")
+    location_2 = await make_location(db_session, company, nombre="Local 2")
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location_1])
+
+    await client.post(
+        "/api/v1/pos-terminals",
+        json={"location_id": str(location_1.id), "nombre": "Terminal 1"},
+        headers=auth_header_for(admin),
+    )
+    await client.post(
+        "/api/v1/pos-terminals",
+        json={"location_id": str(location_2.id), "nombre": "Terminal 2"},
+        headers=auth_header_for(admin),
+    )
+
+    response = await client.get("/api/v1/pos-terminals", headers=auth_header_for(admin))
+    assert response.status_code == 200
+    assert response.json()["total"] == 2

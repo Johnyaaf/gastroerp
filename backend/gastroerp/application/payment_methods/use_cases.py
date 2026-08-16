@@ -18,7 +18,7 @@ from gastroerp.application.payment_methods.dto import (
     UpdatePosTerminalInput,
 )
 from gastroerp.domain.audit.models import AuditLog
-from gastroerp.domain.errors import NotFoundError, ValidationError
+from gastroerp.domain.errors import ForbiddenError, NotFoundError, ValidationError
 from gastroerp.domain.locations.models import Location
 from gastroerp.domain.payment_methods.models import PaymentMethod, PosTerminal
 
@@ -203,9 +203,24 @@ async def activate_payment_method(
 async def _assert_location_in_company(
     session: AsyncSession, actor: AuthContext, location_id: uuid.UUID
 ) -> Location:
+    """
+    Empresa distinta -> 404. Misma empresa pero fuera de `user_locations` ->
+    403 (mismo criterio que `application/locations/use_cases.py`,
+    `application/orders/shared.py::get_location_in_scope`, y ya aplicado a
+    `tables`/`kitchen_stations`). ADMIN sin restricción. Corrige la misma
+    deuda técnica: `pos_terminals` solo validaba `company_id` hasta ahora.
+
+    No aplica a `payment_methods` (arriba en este archivo): esa entidad no
+    tiene `location_id` — es company-scoped por diseño (ver el docstring de
+    `domain/payment_methods/models.py`), no location-scoped como
+    `pos_terminals`. No hay nada que "arreglar" ahí sin inventar un modelo
+    de datos nuevo, fuera del alcance de esta corrección.
+    """
     location = await session.get(Location, location_id)
     if location is None or location.company_id != actor.company_id:
         raise NotFoundError("Local no encontrado")
+    if not actor.can_access_location(location.id):
+        raise ForbiddenError("No tiene acceso a este local")
     return location
 
 
@@ -228,6 +243,8 @@ async def list_pos_terminals(
     offset: int,
 ) -> tuple[list[PosTerminal], int]:
     filters = [Location.company_id == actor.company_id]
+    if not actor.is_admin:
+        filters.append(PosTerminal.location_id.in_(actor.location_ids))
     if location_id is not None:
         filters.append(PosTerminal.location_id == location_id)
 
