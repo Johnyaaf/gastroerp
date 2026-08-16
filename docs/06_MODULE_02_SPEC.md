@@ -1,6 +1,6 @@
 # GastroERP — Módulo 02: Ventas / POS / Órdenes / Comandas (Backend)
 
-**Versión:** 1.1 — CODE-READY, sin decisiones de negocio pendientes
+**Versión:** 1.2 — corregido tras cierre de Incremento 1 (snapshot de precio de modificador, validación producto-modificador)
 **Depende de:** `AUDITORIA_MODULO_02.md` (cerrada, decisiones A-L aprobadas),
 `01_PRODUCT_REQUIREMENTS.md`, `02_ARCHITECTURE.md`, `03_DATABASE.md`,
 `04_MODULE_01_SPEC.md` (patrón de estándar a replicar).
@@ -107,8 +107,23 @@ construye (decisión L).
 
 ### `order_item_modifiers`
 
-Sin cambios respecto al diseño original: `id UUID PK`, `order_item_id FK`,
-`modifier_id FK`.
+**Corregido — gap real encontrado al cerrar el Incremento 1, no estaba en
+el diseño original de Fase 0 ni en la versión anterior de este spec:**
+
+- `id UUID PK`, `order_item_id FK`, `modifier_id FK`
+- `precio_adicional NUMERIC` — **nuevo.** Se copia de
+  `modifiers.precio_adicional` al momento de agregar el modificador, nunca
+  se recalcula desde el catálogo vigente. Es el mismo principio de precio
+  histórico fijo que ya aplicaba a `order_items.precio_unitario` (§F.4) —
+  se me había pasado extenderlo aquí. Sin esto, cambiar el precio de un
+  modificador alteraría el total de órdenes ya cerradas.
+
+**Regla de negocio nueva (§F, omitida en la versión anterior de este
+spec):** al agregar un modificador a un ítem, se valida que ese
+`modifier_id` esté realmente asociado al `product_id` del ítem vía
+`product_modifiers` (a través de su `modifier_group_id`) — no basta con
+que el modificador exista y sea de la misma empresa. Sin esta validación,
+nada impide agregar un modificador de un producto completamente distinto.
 
 ### `order_daily_counters` (nueva — mecanismo para la decisión G)
 
@@ -410,7 +425,14 @@ ENTONCES el sistema rechaza la operación — COCINA no tiene ningún permiso
 - **Dominio:** validez de transiciones de estado (matriz completa de
   transiciones permitidas/rechazadas para `orders` y `order_items`).
 - **Aplicación:** casos de uso completos con infraestructura mockeada —
-  caso feliz + violaciones de cada regla de §F.
+  caso feliz + violaciones de cada regla de §F. **Nota de verificación
+  pendiente (ver resumen de esta ronda):** `02_ARCHITECTURE.md §4` sí dice
+  literalmente "infraestructura mockeada" para esta capa — no hay
+  contradicción de documentos. Lo que hay que confirmar es si la práctica
+  real del Módulo 01 alguna vez usó mocks aquí, o si en la práctica
+  siempre se corrió contra PostgreSQL real en las tres capas — si es lo
+  segundo, es `02_ARCHITECTURE.md` el que quedó desactualizado respecto a
+  cómo se construyó todo hasta ahora, no este spec.
 - **API:** contrato HTTP de cada endpoint de §H, incluidos los casos 4xx
   de §J.
 - **Permisos:** por cada uno de los 7 códigos de §G, un test positivo y
