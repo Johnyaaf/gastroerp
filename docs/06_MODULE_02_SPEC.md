@@ -1,6 +1,6 @@
 # GastroERP — Módulo 02: Ventas / POS / Órdenes / Comandas (Backend)
 
-**Versión:** 1.2 — corregido tras cierre de Incremento 1 (snapshot de precio de modificador, validación producto-modificador)
+**Versión:** 1.3 — corregido tras cierre de Incremento 2 (condición y disparador reales de servida)
 **Depende de:** `AUDITORIA_MODULO_02.md` (cerrada, decisiones A-L aprobadas),
 `01_PRODUCT_REQUIREMENTS.md`, `02_ARCHITECTURE.md`, `03_DATABASE.md`,
 `04_MODULE_01_SPEC.md` (patrón de estándar a replicar).
@@ -187,9 +187,22 @@ anulada
 - `abierta`: al crear la orden (con o sin ítems, decisión D).
 - `en_preparacion`: automático, cuando el primer `order_item` pasa de
   `nuevo` a `recibido`.
-- `servida`: automático, cuando **todos** los `order_items` no cancelados
-  de la orden están en `entregado`. Se recalcula en la misma transacción
-  que cualquier transición de ítem a `entregado`.
+- `servida`: **corregido — gap real encontrado al cerrar el Incremento 2
+  (cancelar el último ítem pendiente no disparaba el recálculo).**
+  Condición exacta: **al menos un `order_item` en `entregado` Y ningún
+  `order_item` en estado no terminal** (`nuevo/recibido/en_preparacion/
+  listo`). El requisito de "al menos un entregado" es nuevo — sin él, una
+  orden completamente vaciada por cancelaciones pasaría a `servida` de
+  forma vacía (cero ítems no cancelados cumple "todos están entregado"
+  trivialmente), lo cual no tiene sentido de negocio: nada se sirvió.
+  **Disparador:** el recálculo se ejecuta después de **cualquier**
+  transición de `order_items` que pueda cambiar el resultado — envío a
+  comanda, transición de cocina, entrega, o cancelación — genéricamente,
+  no como una lista de casos especiales que se puede volver a olvidar un
+  camino. Mismo bloqueo transaccional ya establecido para `total`.
+  Si una orden queda con todos sus ítems cancelados, no pasa a `servida`
+  — permanece donde estaba, esperando un ítem nuevo o la anulación
+  completa de la orden (Incremento 3).
 - `anulada`: acción explícita (§F), terminal, libera la mesa si aplica.
 - `cerrada`: **nunca se produce en este módulo** (existe en el enum, ver §D).
 
@@ -416,6 +429,16 @@ DADO un usuario con rol COCINA
 CUANDO intenta cancelar un order_item en cualquier estado
 ENTONCES el sistema rechaza la operación — COCINA no tiene ningún permiso
   de cancelación.
+
+DADO una orden con dos ítems, uno ya ENTREGADO y otro NUEVO
+CUANDO se cancela el ítem NUEVO (el único no entregado que quedaba)
+ENTONCES orders.estado_servicio pasa automáticamente a SERVIDA — el
+  recálculo se dispara por la cancelación, no solo por una entrega.
+
+DADO una orden con un solo ítem, en cualquier estado no terminal
+CUANDO ese ítem se cancela (quedando la orden sin ningún ítem entregado)
+ENTONCES orders.estado_servicio NO pasa a SERVIDA — permanece en su
+  estado anterior, porque no hay ningún ítem entregado.
 ```
 
 ---
@@ -513,7 +536,7 @@ decisión final del Product Owner:
   §G, reafirmado aquí sin cambios).
 - Los ítems cancelados **nunca se eliminan físicamente** — ya era el
   comportamiento por diseño (`estado = cancelado`, fila conservada con su
-  `cancellation_reason_id`), reafirmado explícitamente por esta decisión,
+  `cancellation_reason_id`), reafirmado explícitamente por esta decsisión,
   sin cambio de implementación necesario.
 
 **CODE-READY: SÍ.** No queda ninguna decisión de negocio pendiente para
