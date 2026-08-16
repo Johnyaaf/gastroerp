@@ -437,6 +437,17 @@ profundo en el MVP — evitar sobre-construir estos módulos ahora.
    `location_transfers` que el Módulo de Inventario deberá diseñar
    explícitamente. No se resuelve aquí porque ninguna de estas tablas se
    construye en el Módulo 01.
+7. **Deuda técnica real, detectada al cerrar el Frontend Bloque 5 —
+   `product_variants` permite DELETE físico real, no solo desactivación.**
+   Contradice la regla general de esta sección (nada de negocio se borra
+   físicamente salvo catálogos sin historial). Es seguro hoy porque no existe
+   ningún módulo (POS/ventas) que referencie variantes todavía. **Bloqueante
+   antes de construir el módulo POS/Ventas:** o bien (a) se cambia el
+   endpoint de DELETE a un patrón de desactivación como el resto del sistema,
+   o (b) se agrega una validación explícita que impida el DELETE físico en
+   cuanto exista al menos un `order_item` referenciando esa variante. No se
+   corrige ahora — no hay ningún dato real en riesgo — pero no se debe pasar
+   por alto al diseñar el módulo POS.
 
 ---
 
