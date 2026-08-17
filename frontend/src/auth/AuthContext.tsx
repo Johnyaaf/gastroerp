@@ -22,6 +22,10 @@ interface AuthContextValue {
   isAuthenticated: boolean
   /** true si el usuario tiene el permiso exacto (resuelto server-side en /auth/me). */
   hasPermission: (code: string) => boolean
+  /** true si el usuario tiene AL MENOS UNO de los permisos dados (OR) — ej.
+   * el modo POS, visible con orders.create O orders.view. Un string único
+   * se comporta igual que hasPermission. */
+  hasAnyPermission: (codes: string | string[]) => boolean
   login: (email: string, password: string) => Promise<void>
   logout: () => Promise<void>
   /** Vuelve a pedir /auth/me (ej. después de que un ADMIN cambia mi rol). */
@@ -144,6 +148,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       me,
       isAuthenticated: status === 'authenticated',
       hasPermission: (code: string) => me?.permissions.includes(code) ?? false,
+      hasAnyPermission: (codes: string | string[]) => {
+        const list = Array.isArray(codes) ? codes : [codes]
+        return list.some((code) => me?.permissions.includes(code) ?? false)
+      },
       login,
       logout,
       refreshMe,

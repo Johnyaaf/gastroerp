@@ -1,4 +1,6 @@
 import type { ReactNode } from 'react'
+import { CheckCircle2 } from 'lucide-react'
+import type { OrderItemState, OrderServiceState } from '@/lib/orderStates'
 
 type Tone = 'success' | 'warning' | 'danger' | 'info' | 'neutral' | 'brand'
 
@@ -46,4 +48,64 @@ export function StatusBadge({ kind = 'activo', value }: { kind?: StatusKind; val
   const [truthyLabel, falsyLabel] = STATUS_LABELS[kind]
   const [truthyTone, falsyTone] = STATUS_TONES[kind]
   return <Badge tone={value ? truthyTone : falsyTone}>{value ? truthyLabel : falsyLabel}</Badge>
+}
+
+// order_items.estado / orders.estado_servicio (Módulo 02): dominio de
+// valores distinto al booleano de arriba, StatusBadge no aplica —
+// extensión colocada en el mismo módulo (07_FRONTEND_MODULE_02_SPEC.md §F).
+
+const ORDER_ITEM_STATE_LABELS: Record<OrderItemState, string> = {
+  nuevo: 'Nuevo',
+  recibido: 'Recibido',
+  en_preparacion: 'En preparación',
+  listo: 'Listo',
+  entregado: 'Entregado',
+  cancelado: 'Cancelado',
+}
+
+const ORDER_ITEM_STATE_TONES: Record<OrderItemState, Tone> = {
+  nuevo: 'neutral',
+  recibido: 'info',
+  en_preparacion: 'warning',
+  listo: 'success',
+  entregado: 'success',
+  cancelado: 'danger',
+}
+
+/** `order_items.estado`: nuevo (gris) → recibido (azul) → en_preparacion
+ * (ámbar) → listo (verde) → entregado (verde + check) — o cancelado (rojo,
+ * tachado) desde cualquiera de los anteriores. */
+export function OrderItemStatusBadge({ estado }: { estado: OrderItemState }) {
+  return (
+    <Badge tone={ORDER_ITEM_STATE_TONES[estado]}>
+      {estado === 'entregado' && <CheckCircle2 className="h-3 w-3" aria-hidden="true" />}
+      <span className={estado === 'cancelado' ? 'line-through' : undefined}>
+        {ORDER_ITEM_STATE_LABELS[estado]}
+      </span>
+    </Badge>
+  )
+}
+
+const ORDER_SERVICE_STATE_LABELS: Record<OrderServiceState, string> = {
+  abierta: 'Abierta',
+  en_preparacion: 'En preparación',
+  servida: 'Servida',
+  anulada: 'Anulada',
+}
+
+const ORDER_SERVICE_STATE_TONES: Record<OrderServiceState, Tone> = {
+  abierta: 'info',
+  en_preparacion: 'warning',
+  servida: 'success',
+  anulada: 'danger',
+}
+
+/** `orders.estado_servicio` — `cerrada` no se contempla (nunca la produce
+ * este módulo, §F); si algún día llegara igual, se muestra el valor crudo
+ * en gris en vez de romper la pantalla. */
+export function OrderServiceStatusBadge({ estado }: { estado: OrderServiceState | string }) {
+  const isKnown = (ORDER_SERVICE_STATE_LABELS as Record<string, string>)[estado] !== undefined
+  if (!isKnown) return <Badge tone="neutral">{estado}</Badge>
+  const known = estado as OrderServiceState
+  return <Badge tone={ORDER_SERVICE_STATE_TONES[known]}>{ORDER_SERVICE_STATE_LABELS[known]}</Badge>
 }

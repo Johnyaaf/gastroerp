@@ -19,6 +19,8 @@ import type {
   LocationResponse,
   ModifierGroupResponse,
   ModifierResponse,
+  OrderDetailResponse,
+  OrderResponse,
   Page,
   PaymentMethodResponse,
   PosTerminalResponse,
@@ -29,6 +31,7 @@ import type {
   TableResponse,
   UserResponse,
 } from './types'
+import type { OrderServiceState } from '@/lib/orderStates'
 
 export interface ListParams {
   limit?: number
@@ -465,3 +468,47 @@ export const activatePosTerminal = (id: string): Promise<PosTerminalResponse> =>
  */
 export const listCancellationReasons = (): Promise<CancellationReasonResponse[]> =>
   apiRequest('/cancellation-reasons')
+
+// --------------------------------------------------------------------------
+// Órdenes (Módulo 02 — 06_MODULE_02_SPEC.md §H, contratos verificados)
+// --------------------------------------------------------------------------
+
+export interface CreateOrderItemPayload {
+  client_request_id: string
+  product_id: string
+  cantidad: string
+  product_variant_id?: string | null
+  comentario?: string | null
+  modifier_ids?: string[]
+}
+
+export interface CreateOrderPayload {
+  client_request_id: string
+  location_id: string
+  tipo: 'mesa' | 'mostrador'
+  /** Obligatorio en la práctica si tipo="mesa" (422 si falta); el backend
+   * rechaza si tipo="mostrador" y se envía igual — no mandarlo en ese caso. */
+  table_id?: string
+  items?: CreateOrderItemPayload[]
+}
+
+/** Devuelve OrderDetailResponse (con items[]) — igual que GET /orders/{id}
+ * y POST /orders/{id}/cancel, a diferencia del listado (ver ListOrdersParams). */
+export const createOrder = (payload: CreateOrderPayload): Promise<OrderDetailResponse> =>
+  apiRequest('/orders', { method: 'POST', body: payload })
+
+export interface ListOrdersParams extends ListParams {
+  /** Restringido a OrderServiceState en el propio tipo — el backend no
+   * valida este filtro, así que nunca se arma con un string arbitrario. */
+  estado?: OrderServiceState
+  location_id?: string
+  table_id?: string
+  /** YYYY-MM-DD */
+  fecha?: string
+}
+
+/** Listado liviano — Page<OrderResponse> SIN items[] anidados (confirmado). */
+export const listOrders = (params?: ListOrdersParams): Promise<Page<OrderResponse>> =>
+  apiRequest(withQuery('/orders', params))
+
+export const getOrder = (id: string): Promise<OrderDetailResponse> => apiRequest(`/orders/${id}`)

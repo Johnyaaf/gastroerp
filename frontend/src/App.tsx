@@ -20,6 +20,9 @@ import { MesasPage } from '@/pages/MesasPage'
 import { ProductosPage } from '@/pages/ProductosPage'
 import { ProductoFormPage } from '@/pages/ProductoFormPage'
 import { ModificadoresPage } from '@/pages/ModificadoresPage'
+import { PosLayout } from '@/pages/pos/PosLayout'
+import { MesasPosPage } from '@/pages/pos/MesasPosPage'
+import { OrdenPosPage } from '@/pages/pos/OrdenPosPage'
 import { ForbiddenPage } from '@/pages/ForbiddenPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
 
@@ -163,6 +166,25 @@ export default function App() {
                 </PermissionRoute>
               }
             />
+          </Route>
+
+          {/* Modo POS (07_FRONTEND_MODULE_02_SPEC.md §D): rama de rutas
+              separada, sin el sidebar administrativo — su propio
+              LocationProvider, mismo AuthProvider raíz. */}
+          <Route
+            path="/pos"
+            element={
+              <ProtectedRoute>
+                <LocationProvider>
+                  <PermissionRoute permission={['orders.create', 'orders.view']}>
+                    <PosLayout />
+                  </PermissionRoute>
+                </LocationProvider>
+              </ProtectedRoute>
+            }
+          >
+            <Route index element={<MesasPosPage />} />
+            <Route path="ordenes/:orderId" element={<OrdenPosPage />} />
           </Route>
 
           <Route path="/404" element={<NotFoundPage />} />

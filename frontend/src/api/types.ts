@@ -190,3 +190,57 @@ export interface ProductModifierResponse {
   product_variant_id: string | null;
   modifier_group_id: string;
 }
+
+export interface OrderItemModifierResponse {
+  modifier_id: string;
+  precio_adicional: string;
+}
+
+export interface OrderItemResponse {
+  id: string;
+  order_id: string;
+  product_id: string;
+  product_variant_id: string | null;
+  cantidad: string;
+  precio_unitario: string;
+  estado: string;
+  recipe_id: string | null;
+  cancellation_reason_id: string | null;
+  cancelacion_detalle: string | null;
+  comentario: string | null;
+  modifiers: OrderItemModifierResponse[];
+  enviado_a_cocina_en: string | null;
+  en_preparacion_en: string | null;
+  listo_en: string | null;
+  entregado_en: string | null;
+  cancelado_en: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface OrderResponse {
+  id: string;
+  company_id: string;
+  location_id: string;
+  table_id: string | null;
+  tipo: string;
+  numero_diario: number;
+  estado_servicio: string;
+  usuario_id: string;
+  total: string;
+  descuento_total: string;
+  propina_total: string;
+  cancellation_reason_id: string | null;
+  cancelacion_detalle: string | null;
+  anulada_en: string | null;
+  anulada_por: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Solo POST /orders, POST /orders/{id}/cancel y GET /orders/{id} devuelven
+ * esta forma (con items[] anidados) — GET /orders (listado) devuelve
+ * OrderResponse liviano, sin items (06_MODULE_02_SPEC.md §H, verificado). */
+export interface OrderDetailResponse extends OrderResponse {
+  items: OrderItemResponse[];
+}

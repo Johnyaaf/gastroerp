@@ -6,8 +6,19 @@ import { PermissionRoute, ProtectedRoute } from './ProtectedRoute'
 const mockUseAuth = vi.hoisted(() => vi.fn())
 vi.mock('./AuthContext', () => ({ useAuth: mockUseAuth }))
 
-function renderAt(path: string, status: string, hasPermission?: (code: string) => boolean) {
-  mockUseAuth.mockReturnValue({ status, hasPermission: hasPermission ?? (() => true) })
+function renderAt(
+  path: string,
+  status: string,
+  hasPermission?: (code: string) => boolean,
+  permission: string | string[] = 'products.view',
+) {
+  const resolvedHasPermission = hasPermission ?? (() => true)
+  mockUseAuth.mockReturnValue({
+    status,
+    hasPermission: resolvedHasPermission,
+    hasAnyPermission: (codes: string | string[]) =>
+      (Array.isArray(codes) ? codes : [codes]).some(resolvedHasPermission),
+  })
 
   return render(
     <MemoryRouter initialEntries={[path]}>
@@ -18,7 +29,7 @@ function renderAt(path: string, status: string, hasPermission?: (code: string) =
           path="/"
           element={
             <ProtectedRoute>
-              <PermissionRoute permission="products.view">
+              <PermissionRoute permission={permission}>
                 <p>Contenido protegido</p>
               </PermissionRoute>
             </ProtectedRoute>
@@ -47,6 +58,21 @@ describe('ProtectedRoute', () => {
 
   it('redirige a /403 si hay sesión pero falta el permiso de la ruta', () => {
     renderAt('/', 'authenticated', () => false)
+    expect(screen.getByText('Prohibido')).toBeInTheDocument()
+  })
+
+  it('con un array de permisos, alcanza con tener CUALQUIERA de ellos (OR)', () => {
+    renderAt(
+      '/',
+      'authenticated',
+      (code) => code === 'orders.view',
+      ['orders.create', 'orders.view'],
+    )
+    expect(screen.getByText('Contenido protegido')).toBeInTheDocument()
+  })
+
+  it('con un array de permisos, redirige a /403 si no tiene NINGUNO', () => {
+    renderAt('/', 'authenticated', () => false, ['orders.create', 'orders.view'])
     expect(screen.getByText('Prohibido')).toBeInTheDocument()
   })
 })

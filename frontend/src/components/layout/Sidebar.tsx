@@ -3,8 +3,8 @@ import { useAuth } from '@/auth/AuthContext'
 import { NAV_ITEMS } from './navigation'
 
 function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
-  const { hasPermission } = useAuth()
-  const visibleItems = NAV_ITEMS.filter((item) => !item.permission || hasPermission(item.permission))
+  const { hasAnyPermission } = useAuth()
+  const visibleItems = NAV_ITEMS.filter((item) => !item.permission || hasAnyPermission(item.permission))
 
   return (
     <nav className="flex flex-1 flex-col gap-1 px-3 py-4">

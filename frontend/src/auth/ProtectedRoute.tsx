@@ -16,16 +16,20 @@ export function ProtectedRoute({ children }: { children: ReactNode }) {
   return <>{children}</>
 }
 
-/** Bloquea una ruta que requiere un permiso concreto (a diferencia de PermissionGuard, que solo oculta UI). */
+/**
+ * Bloquea una ruta que requiere un permiso concreto (a diferencia de
+ * PermissionGuard, que solo oculta UI). `permission` acepta un array para
+ * exigir CUALQUIERA de los códigos listados (OR) — ej. el modo POS.
+ */
 export function PermissionRoute({
   permission,
   children,
 }: {
-  permission: string
+  permission: string | string[]
   children: ReactNode
 }) {
-  const { hasPermission } = useAuth()
-  if (!hasPermission(permission)) {
+  const { hasAnyPermission } = useAuth()
+  if (!hasAnyPermission(permission)) {
     return <Navigate to="/403" replace />
   }
   return <>{children}</>

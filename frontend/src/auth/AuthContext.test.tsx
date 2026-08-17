@@ -17,13 +17,16 @@ const authApi = vi.hoisted(() => ({
 vi.mock('@/api/auth', () => authApi)
 
 function TestConsumer() {
-  const { status, me, isAuthenticated, hasPermission, login, logout } = useAuth()
+  const { status, me, isAuthenticated, hasPermission, hasAnyPermission, login, logout } = useAuth()
   return (
     <div>
       <p data-testid="status">{status}</p>
       <p data-testid="authenticated">{String(isAuthenticated)}</p>
       <p data-testid="user-name">{me?.user.nombre ?? ''}</p>
       <p data-testid="has-users-create">{String(hasPermission('users.create'))}</p>
+      <p data-testid="has-any-orders">
+        {String(hasAnyPermission(['orders.create', 'orders.view']))}
+      </p>
       <button onClick={() => void login('ana@test.com', 'secret123')}>login</button>
       <button onClick={() => void logout()}>logout</button>
     </div>
@@ -148,5 +151,41 @@ describe('AuthContext', () => {
     })
 
     await waitFor(() => expect(screen.getByTestId('has-users-create')).toHaveTextContent('false'))
+  })
+
+  it('hasAnyPermission es true si tiene AL MENOS UNO de los códigos dados (OR)', async () => {
+    authApi.login.mockResolvedValue(makeTokens())
+    authApi.getMe.mockResolvedValue(makeMe({ permissions: ['orders.view'] }))
+    const user = userEvent.setup()
+
+    render(
+      <AuthProvider>
+        <TestConsumer />
+      </AuthProvider>,
+    )
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated'))
+    await act(async () => {
+      await user.click(screen.getByText('login'))
+    })
+
+    await waitFor(() => expect(screen.getByTestId('has-any-orders')).toHaveTextContent('true'))
+  })
+
+  it('hasAnyPermission es false si no tiene NINGUNO de los códigos dados', async () => {
+    authApi.login.mockResolvedValue(makeTokens())
+    authApi.getMe.mockResolvedValue(makeMe({ permissions: ['products.view'] }))
+    const user = userEvent.setup()
+
+    render(
+      <AuthProvider>
+        <TestConsumer />
+      </AuthProvider>,
+    )
+    await waitFor(() => expect(screen.getByTestId('status')).toHaveTextContent('unauthenticated'))
+    await act(async () => {
+      await user.click(screen.getByText('login'))
+    })
+
+    await waitFor(() => expect(screen.getByTestId('has-any-orders')).toHaveTextContent('false'))
   })
 })

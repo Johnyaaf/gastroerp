@@ -9,6 +9,7 @@ import {
   Package,
   Puzzle,
   ShieldCheck,
+  Store,
   Tags,
   Users,
   Wallet,
@@ -27,12 +28,19 @@ export interface NavItem {
   label: string
   to: string
   icon: LucideIcon
-  /** Si se define, el ítem solo se muestra a usuarios con este permiso exacto (resuelto server-side vía /auth/me). Sin definir = visible para cualquier usuario autenticado. */
-  permission?: string
+  /**
+   * Si se define, el ítem solo se muestra a usuarios con este permiso
+   * exacto (resuelto server-side vía /auth/me). Un array exige CUALQUIERA
+   * de los permisos listados (OR, no AND) — ej. el modo POS, visible con
+   * `orders.create` O `orders.view` (07_FRONTEND_MODULE_02_SPEC.md §D).
+   * Sin definir = visible para cualquier usuario autenticado.
+   */
+  permission?: string | string[]
 }
 
 export const NAV_ITEMS: NavItem[] = [
   { label: 'Dashboard', to: '/', icon: LayoutDashboard },
+  { label: 'POS', to: '/pos', icon: Store, permission: ['orders.create', 'orders.view'] },
   { label: 'Productos', to: '/productos', icon: Package, permission: 'products.view' },
   { label: 'Modificadores', to: '/modificadores', icon: Puzzle, permission: 'modifier_groups.view' },
   { label: 'Categorías', to: '/categorias', icon: Tags, permission: 'categories.view' },
