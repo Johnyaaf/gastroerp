@@ -14,6 +14,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from gastroerp.api.v1 import (
     auth,
     cancellation_reasons,
+    cash_sessions,
     categories,
     companies,
     health,
@@ -66,3 +67,4 @@ gastroerp.include_router(cancellation_reasons.router, prefix="/api/v1")
 gastroerp.include_router(products.router, prefix="/api/v1")
 gastroerp.include_router(modifier_groups.router, prefix="/api/v1")
 gastroerp.include_router(orders.router, prefix="/api/v1")
+gastroerp.include_router(cash_sessions.router, prefix="/api/v1")

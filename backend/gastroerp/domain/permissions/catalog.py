@@ -12,6 +12,13 @@ Módulo 01:
 
 Módulo 02:
 - Incremento 1: órdenes, ítems de orden (06_MODULE_02_SPEC.md §G).
+
+Módulo 03:
+- Incremento 1: turnos de caja, movimientos manuales
+  (08_MODULE_03_CAJA_SPEC.md §G). `payments.create`, `payments.void`,
+  `payments.void_after_close` y `orders.close` se agregan al catálogo en
+  este incremento (sembrados igual, sin caso de uso real todavía) pero
+  ningún endpoint los exige hasta el Incremento 2.
 """
 
 from dataclasses import dataclass
@@ -108,6 +115,31 @@ PERMISSIONS_CATALOG: tuple[PermissionDef, ...] = (
         "pos.order_items",
         "Cancelar un ítem en en_preparacion o listo (exclusivo GERENTE/ADMIN, con motivo)",
     ),
+    # --- Módulo 03, Incremento 1: turnos de caja, movimientos manuales ---
+    PermissionDef("cash_sessions.open", "caja.cash_sessions", "Abrir turno de caja"),
+    PermissionDef(
+        "cash_sessions.close", "caja.cash_sessions", "Cerrar turno de caja (con arqueo)"
+    ),
+    PermissionDef("cash_sessions.view", "caja.cash_sessions", "Ver turnos y su historial"),
+    PermissionDef(
+        "cash_sessions.manage_movements",
+        "caja.cash_sessions",
+        "Registrar ingresos/egresos/retiros manuales",
+    ),
+    # payments.*/orders.close: sembrados en este incremento (§G), sin caso de
+    # uso real hasta el Incremento 2.
+    PermissionDef("payments.create", "caja.payments", "Registrar un pago contra una orden"),
+    PermissionDef(
+        "payments.void",
+        "caja.payments",
+        "Anular un pago de una orden que todavía no está cerrada",
+    ),
+    PermissionDef(
+        "payments.void_after_close",
+        "caja.payments",
+        "Anular un pago de una orden ya cerrada (reabre la orden a servida, exclusivo ADMIN)",
+    ),
+    PermissionDef("orders.close", "caja.payments", "Cerrar una orden (servida -> cerrada)"),
 )
 
 PERMISSION_CODES: frozenset[str] = frozenset(p.code for p in PERMISSIONS_CATALOG)
@@ -183,7 +215,44 @@ _ORDERS_KITCHEN_PERMISSIONS = (
     "order_items.update_kitchen_status",
 )
 
-# Preset por rol (04_MODULE_01_SPEC.md §I, 06_MODULE_02_SPEC.md §G).
+# Módulo 03 §G: los 4 códigos de turnos de caja, para ADMIN y GERENTE.
+_CASH_SESSIONS_ALL_PERMISSIONS = (
+    "cash_sessions.open",
+    "cash_sessions.close",
+    "cash_sessions.view",
+    "cash_sessions.manage_movements",
+)
+
+# GERENTE (§G): los 7 permisos de Caja restantes — sin
+# `payments.void_after_close` (exclusivo ADMIN, decisión explícita del
+# Product Owner, distinta al resto de anulaciones sensibles del sistema).
+_CAJA_GERENTE_PERMISSIONS = (
+    *_CASH_SESSIONS_ALL_PERMISSIONS,
+    "payments.create",
+    "payments.void",
+    "orders.close",
+)
+
+# CAJERO (§G): abre/cierra turno, gestiona movimientos, cobra y cierra
+# órdenes — sin ningún permiso de anulación de pago.
+_CAJA_CAJERO_PERMISSIONS = (
+    *_CASH_SESSIONS_ALL_PERMISSIONS,
+    "payments.create",
+    "orders.close",
+)
+
+# GARZÓN (§G, confirmado): cobra y cierra igual que CAJERO (D5), pero no
+# abre/cierra turno ni gestiona movimientos manuales — sigue siendo un rol
+# conceptualmente distinto al de CAJERO aunque comparta la capacidad de
+# cobrar. Solo lectura de turnos (`cash_sessions.view`).
+_CAJA_GARZON_PERMISSIONS = (
+    "cash_sessions.view",
+    "payments.create",
+    "orders.close",
+)
+
+# Preset por rol (04_MODULE_01_SPEC.md §I, 06_MODULE_02_SPEC.md §G,
+# 08_MODULE_03_CAJA_SPEC.md §G). COCINA/BODEGA: ningún permiso de Caja.
 ROLE_PERMISSION_PRESETS: dict[str, tuple[str, ...]] = {
     "ADMIN": _ALL_PERMISSION_CODES,
     "GERENTE": (
@@ -196,9 +265,18 @@ ROLE_PERMISSION_PRESETS: dict[str, tuple[str, ...]] = {
         "locations.view",
         *_OPERATIONAL_MANAGE_PERMISSIONS,
         *_ORDERS_ALL_PERMISSIONS,
+        *_CAJA_GERENTE_PERMISSIONS,
     ),
-    "CAJERO": (*_OPERATIONAL_VIEW_PERMISSIONS, *_ORDERS_FRONT_OF_HOUSE_PERMISSIONS),
-    "GARZON": (*_OPERATIONAL_VIEW_PERMISSIONS, *_ORDERS_FRONT_OF_HOUSE_PERMISSIONS),
+    "CAJERO": (
+        *_OPERATIONAL_VIEW_PERMISSIONS,
+        *_ORDERS_FRONT_OF_HOUSE_PERMISSIONS,
+        *_CAJA_CAJERO_PERMISSIONS,
+    ),
+    "GARZON": (
+        *_OPERATIONAL_VIEW_PERMISSIONS,
+        *_ORDERS_FRONT_OF_HOUSE_PERMISSIONS,
+        *_CAJA_GARZON_PERMISSIONS,
+    ),
     "COCINA": (*_OPERATIONAL_VIEW_PERMISSIONS, *_ORDERS_KITCHEN_PERMISSIONS),
     "BODEGA": _OPERATIONAL_VIEW_PERMISSIONS,
 }

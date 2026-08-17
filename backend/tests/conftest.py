@@ -28,6 +28,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from gastroerp.core.config import get_settings
 from gastroerp.domain.cancellation_reasons.models import CancellationReason
+from gastroerp.domain.cash.models import CashRegister
 from gastroerp.domain.categories.models import Category
 from gastroerp.domain.companies.models import Company
 from gastroerp.domain.companies.validators import compute_check_digit
@@ -155,6 +156,26 @@ async def make_table(
     session.add(table)
     await session.flush()
     return table
+
+
+async def make_cash_register(
+    session: AsyncSession,
+    company: Company,
+    location: Location,
+    *,
+    nombre: str = "Caja Principal",
+    activo: bool = True,
+) -> CashRegister:
+    register = CashRegister(
+        id=uuid.uuid4(),
+        company_id=company.id,
+        location_id=location.id,
+        nombre=nombre,
+        activo=activo,
+    )
+    session.add(register)
+    await session.flush()
+    return register
 
 
 async def make_product(
