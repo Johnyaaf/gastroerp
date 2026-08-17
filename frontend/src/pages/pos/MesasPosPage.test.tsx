@@ -86,8 +86,8 @@ function mockBackend(options: {
   ordersByEstado?: Partial<Record<string, OrderResponse[]>>
   onCreateOrder?: (body: Record<string, unknown>) => Response
 }) {
-  const tables = options.tables ?? [MESA_LIBRE, MESA_OCUPADA]
-  const ordersByEstado = options.ordersByEstado ?? { abierta: [ORDEN_MESA_2] }
+  let tables = options.tables ?? [MESA_LIBRE, MESA_OCUPADA]
+  let ordersByEstado = options.ordersByEstado ?? { abierta: [ORDEN_MESA_2] }
   const calls: { method: string; pathname: string; search: URLSearchParams; body?: unknown }[] = []
 
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -138,7 +138,17 @@ function mockBackend(options: {
     throw new Error(`Ruta no mockeada: ${method} ${url.pathname}`)
   })
 
-  return calls
+  return {
+    calls,
+    /** Simula lo que hace el backend al anular una orden de mesa: libera la
+     * mesa (`table.estado -> libre`) y la orden deja de aparecer en
+     * cualquiera de los tres estados "activos" — mismo efecto que produciría
+     * un refetch real tras `POST /orders/{id}/cancel`. */
+    simulateOrderCancelled(tableId: string) {
+      tables = tables.map((t) => (t.id === tableId ? { ...t, estado: 'libre' } : t))
+      ordersByEstado = {}
+    },
+  }
 }
 
 describe('MesasPosPage', () => {
@@ -167,7 +177,7 @@ describe('MesasPosPage', () => {
 
   it('tocar una mesa libre crea la orden (POST con table_id) y navega al detalle', async () => {
     mockUseAuth.mockReturnValue({ hasPermission: () => true })
-    const calls = mockBackend({})
+    const { calls } = mockBackend({})
     const user = userEvent.setup()
 
     renderPage()
@@ -183,7 +193,7 @@ describe('MesasPosPage', () => {
 
   it('tocar una mesa ocupada navega directo a su orden ya correlacionada, sin crear una nueva', async () => {
     mockUseAuth.mockReturnValue({ hasPermission: () => true })
-    const calls = mockBackend({})
+    const { calls } = mockBackend({})
     const user = userEvent.setup()
 
     renderPage()
@@ -197,7 +207,7 @@ describe('MesasPosPage', () => {
 
   it('tocar "Venta mostrador" crea la orden sin table_id', async () => {
     mockUseAuth.mockReturnValue({ hasPermission: () => true })
-    const calls = mockBackend({})
+    const { calls } = mockBackend({})
     const user = userEvent.setup()
 
     renderPage()
@@ -213,7 +223,7 @@ describe('MesasPosPage', () => {
 
   it('409 real (mesa ya ocupada por otro dispositivo): muestra el detail, refresca la grilla, sin reintento automático', async () => {
     mockUseAuth.mockReturnValue({ hasPermission: () => true })
-    const calls = mockBackend({
+    const { calls } = mockBackend({
       onCreateOrder: () => jsonResponse({ detail: 'La mesa ya está ocupada' }, 409),
     })
     const user = userEvent.setup()
@@ -235,7 +245,7 @@ describe('MesasPosPage', () => {
   it('el polling refresca la grilla automáticamente', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     mockUseAuth.mockReturnValue({ hasPermission: () => true })
-    const calls = mockBackend({})
+    const { calls } = mockBackend({})
 
     renderPage()
     await vi.waitFor(() => expect(screen.getByText('Mesa 1')).toBeInTheDocument())
@@ -256,7 +266,7 @@ describe('MesasPosPage', () => {
 
   it('sin orders.create no puede abrir una mesa libre ni "Venta mostrador", pero sí ver una ocupada', async () => {
     mockUseAuth.mockReturnValue({ hasPermission: (code: string) => code === 'orders.view' })
-    const calls = mockBackend({})
+    const { calls } = mockBackend({})
     const user = userEvent.setup()
 
     renderPage()
@@ -268,5 +278,33 @@ describe('MesasPosPage', () => {
     await user.click(screen.getByRole('button', { name: /Mesa 2/ }))
     await waitFor(() => expect(screen.getByText('detalle-de-orden:order-existing')).toBeInTheDocument())
     expect(calls.some((c) => c.pathname === '/api/v1/orders' && c.method === 'POST')).toBe(false)
+  })
+
+  it('anular una orden libera la mesa visualmente: el siguiente poll la muestra Libre en vez de Ocupada', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    mockUseAuth.mockReturnValue({ hasPermission: () => true })
+    const { simulateOrderCancelled } = mockBackend({})
+
+    renderPage()
+    await vi.waitFor(() => expect(screen.getByText('Ocupada · #7')).toBeInTheDocument())
+
+    // Bloque 3 (Detalle de Orden): "Anular orden" -> POST /orders/{id}/cancel
+    // -> el backend libera la mesa y la orden deja de estar activa. Acá se
+    // simula ese resultado en el backend y se confirma que el próximo ciclo
+    // de polling (mismo mecanismo ya probado arriba) lo refleja sin que la
+    // Vista de Mesas necesite ningún código nuevo para esto — ya lee
+    // `table.estado` en cada refetch.
+    simulateOrderCancelled('tbl-2')
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6000)
+    })
+
+    await vi.waitFor(() => {
+      expect(screen.queryByText('Ocupada · #7')).not.toBeInTheDocument()
+      expect(screen.getAllByText('Libre')).toHaveLength(2)
+    })
+
+    vi.useRealTimers()
   })
 })

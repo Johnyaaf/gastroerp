@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ArrowLeft, LogOut } from 'lucide-react'
-import { Outlet, useNavigate } from 'react-router-dom'
+import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '@/auth/AuthContext'
 import { LocationSelector } from '@/location/LocationSelector'
 import { CatalogProvider } from './CatalogContext'
@@ -14,13 +14,18 @@ import { CatalogProvider } from './CatalogContext'
  *
  * `<CatalogProvider>` (§J) vive acá, no en `OrdenPosPage`: el catálogo se
  * construye "una vez al entrar al modo POS", transversal a todas las
- * pantallas (Mesas, Detalle de Orden, y la futura Vista de Cocina del
- * Bloque 3), no solo a la del detalle.
+ * pantallas (Mesas, Detalle de Orden, Vista de Cocina), no solo a la del
+ * detalle.
+ *
+ * Navegación interna del modo POS (§D): "Mesas" siempre visible, "Cocina"
+ * solo con `order_items.update_kitchen_status` — el gate real de la ruta
+ * vive en `App.tsx` (`PermissionRoute`), acá solo se oculta el link.
  */
 export function PosLayout() {
-  const { me, logout } = useAuth()
+  const { me, logout, hasPermission } = useAuth()
   const navigate = useNavigate()
   const [loggingOut, setLoggingOut] = useState(false)
+  const canSeeCocina = hasPermission('order_items.update_kitchen_status')
 
   async function handleLogout() {
     setLoggingOut(true)
@@ -46,6 +51,32 @@ export function PosLayout() {
           </button>
           <span className="hidden text-sm font-semibold text-gray-900 sm:inline">GastroERP POS</span>
         </div>
+
+        <nav className="flex items-center gap-1">
+          <NavLink
+            to="/pos"
+            end
+            className={({ isActive }) =>
+              `rounded-md px-3 py-1.5 text-sm font-medium ${
+                isActive ? 'bg-brand-50 text-brand-700' : 'text-gray-600 hover:bg-gray-100'
+              }`
+            }
+          >
+            Mesas
+          </NavLink>
+          {canSeeCocina && (
+            <NavLink
+              to="/pos/cocina"
+              className={({ isActive }) =>
+                `rounded-md px-3 py-1.5 text-sm font-medium ${
+                  isActive ? 'bg-brand-50 text-brand-700' : 'text-gray-600 hover:bg-gray-100'
+                }`
+              }
+            >
+              Cocina
+            </NavLink>
+          )}
+        </nav>
 
         <div className="flex items-center gap-3">
           <LocationSelector />

@@ -23,6 +23,7 @@ import { ModificadoresPage } from '@/pages/ModificadoresPage'
 import { PosLayout } from '@/pages/pos/PosLayout'
 import { MesasPosPage } from '@/pages/pos/MesasPosPage'
 import { OrdenPosPage } from '@/pages/pos/OrdenPosPage'
+import { CocinaPosPage } from '@/pages/pos/CocinaPosPage'
 import { ForbiddenPage } from '@/pages/ForbiddenPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
 
@@ -185,6 +186,14 @@ export default function App() {
           >
             <Route index element={<MesasPosPage />} />
             <Route path="ordenes/:orderId" element={<OrdenPosPage />} />
+            <Route
+              path="cocina"
+              element={
+                <PermissionRoute permission="order_items.update_kitchen_status">
+                  <CocinaPosPage />
+                </PermissionRoute>
+              }
+            />
           </Route>
 
           <Route path="/404" element={<NotFoundPage />} />

@@ -1,9 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useAuth } from '@/auth/AuthContext'
 import { ApiError } from '@/api/client'
-import { addOrderItem, cancelOrderItem, getOrder, sendItemToKitchen } from '@/api/resources'
+import {
+  addOrderItem,
+  cancelOrder,
+  cancelOrderItem,
+  deliverItem,
+  getOrder,
+  sendItemToKitchen,
+} from '@/api/resources'
 import type { OrderDetailResponse, OrderItemResponse, ProductResponse } from '@/api/types'
 import type { OrderServiceState } from '@/lib/orderStates'
 import { generateClientRequestId } from '@/lib/uuid'
@@ -13,28 +20,34 @@ import { OrderServiceStatusBadge } from '@/components/ui/Badge'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { LoadingState, ErrorState } from '@/components/ui/States'
 import { Card, CardBody, CardHeader } from '@/components/ui/Card'
+import { Button } from '@/components/ui/Button'
 import { useCatalog } from './CatalogContext'
 import { CatalogPanel } from './CatalogPanel'
 import { OrderPanel, type SendResult } from './OrderPanel'
 import { ProductPickerModal, type ProductSelection } from './ProductPickerModal'
-import { CancelItemModal, type CancelItemPayload } from './CancelItemModal'
+import { CancellationModal, type CancellationPayload } from './CancellationModal'
 
 const POLL_MS = 4000
 
 /**
- * Detalle de Orden completo (Bloque 2, 07_FRONTEND_MODULE_02_SPEC.md §E.2):
- * catálogo + panel de orden, agregar ítems (persistidos de inmediato, sin
- * carrito borrador local), envío a cocina por lote con manejo de fallos
- * parciales (D2), cancelación de ítem en nuevo/recibido. "Anular orden"
- * (`orders.cancel`) y cancelación en en_preparacion/listo son Bloque 3,
- * fuera de este alcance.
+ * Detalle de Orden completo (07_FRONTEND_MODULE_02_SPEC.md §E.2): catálogo
+ * + panel de orden, agregar ítems (persistidos de inmediato, sin carrito
+ * borrador local), envío a cocina por lote con manejo de fallos parciales
+ * (D2), cancelación escalonada por tramo (Bloque 2: nuevo/recibido; Bloque
+ * 3: en_preparacion/listo), entrega (`listo -> entregado`, acción del
+ * garzón acá, nunca de la Vista de Cocina — decisión F) y anulación
+ * completa de orden (`orders.cancel`, GERENTE/ADMIN).
  */
 export function OrdenPosPage() {
   const { orderId } = useParams<{ orderId: string }>()
+  const navigate = useNavigate()
   const { hasPermission } = useAuth()
   const toast = useToast()
   const catalog = useCatalog()
   const canManageItems = hasPermission('order_items.manage')
+  const canCancelInProgress = hasPermission('order_items.cancel_in_progress')
+  const canDeliver = hasPermission('order_items.deliver')
+  const canCancelOrder = hasPermission('orders.cancel')
 
   const [order, setOrder] = useState<OrderDetailResponse | null>(null)
   const [loading, setLoading] = useState(true)
@@ -65,6 +78,11 @@ export function OrdenPosPage() {
 
   const [cancelTarget, setCancelTarget] = useState<OrderItemResponse | null>(null)
   const [cancelingItem, setCancelingItem] = useState(false)
+
+  const [deliveringItemId, setDeliveringItemId] = useState<string | null>(null)
+
+  const [cancelOrderOpen, setCancelOrderOpen] = useState(false)
+  const [cancelingOrder, setCancelingOrder] = useState(false)
 
   const [sending, setSending] = useState(false)
   const [sendResults, setSendResults] = useState<SendResult[] | null>(null)
@@ -103,7 +121,7 @@ export function OrdenPosPage() {
     }
   }
 
-  async function handleConfirmCancelItem(payload: CancelItemPayload) {
+  async function handleConfirmCancelItem(payload: CancellationPayload) {
     if (!order || !cancelTarget) return
     setCancelingItem(true)
     try {
@@ -118,6 +136,35 @@ export function OrdenPosPage() {
       toast.error(err instanceof ApiError ? err.message : 'No se pudo cancelar el ítem.')
     } finally {
       setCancelingItem(false)
+    }
+  }
+
+  async function handleDeliverItem(item: OrderItemResponse) {
+    if (!order) return
+    setDeliveringItemId(item.id)
+    try {
+      await deliverItem(order.id, item.id)
+      await fetchOrder()
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'No se pudo marcar el ítem como entregado.')
+    } finally {
+      setDeliveringItemId(null)
+    }
+  }
+
+  async function handleConfirmCancelOrder(payload: CancellationPayload) {
+    if (!order) return
+    setCancelingOrder(true)
+    try {
+      await cancelOrder(order.id, {
+        cancellation_reason_id: payload.cancellationReasonId,
+        cancelacion_detalle: payload.detalle,
+      })
+      toast.success('Orden anulada.')
+      navigate('/pos')
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'No se pudo anular la orden.')
+      setCancelingOrder(false)
     }
   }
 
@@ -204,13 +251,27 @@ export function OrdenPosPage() {
         </Card>
 
         <Card>
-          <CardHeader title="Orden" />
+          <CardHeader
+            title="Orden"
+            action={
+              canCancelOrder &&
+              !isCancelled && (
+                <Button type="button" variant="danger" size="sm" onClick={() => setCancelOrderOpen(true)}>
+                  Anular orden
+                </Button>
+              )
+            }
+          />
           <CardBody>
             <OrderPanel
               order={order}
               canManageItems={canManageItems}
+              canCancelInProgress={canCancelInProgress}
+              canDeliver={canDeliver}
               onCancelItem={setCancelTarget}
               cancelingItemId={cancelingItem ? cancelTarget?.id ?? null : null}
+              onDeliverItem={(item) => void handleDeliverItem(item)}
+              deliveringItemId={deliveringItemId}
               onSendToKitchen={() => void handleSendToKitchen()}
               sending={sending}
               sendResults={sendResults}
@@ -227,11 +288,22 @@ export function OrdenPosPage() {
         submitting={addingItem}
       />
 
-      <CancelItemModal
+      <CancellationModal
         open={cancelTarget !== null}
+        title="Cancelar ítem"
+        confirmLabel="Confirmar cancelación"
         onClose={() => setCancelTarget(null)}
         onConfirm={(payload) => void handleConfirmCancelItem(payload)}
         submitting={cancelingItem}
+      />
+
+      <CancellationModal
+        open={cancelOrderOpen}
+        title="Anular orden"
+        confirmLabel="Confirmar anulación"
+        onClose={() => setCancelOrderOpen(false)}
+        onConfirm={(payload) => void handleConfirmCancelOrder(payload)}
+        submitting={cancelingOrder}
       />
     </div>
   )

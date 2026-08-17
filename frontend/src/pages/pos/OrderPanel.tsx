@@ -13,13 +13,26 @@ export interface SendResult {
   detail?: string
 }
 
-const CANCELLABLE_STATES: OrderItemState[] = ['nuevo', 'recibido']
+/** Cancelación escalonada por estado (§O, mismo espejo que
+ * `domain/orders/transitions.py::required_cancellation_permission` —
+ * duplicado a propósito en el cliente porque el frontend solo
+ * oculta/deshabilita, el backend sigue siendo la única fuente de verdad
+ * real y responde 403 igual si algo se cuela). */
+function requiredCancelPermission(estado: OrderItemState): string | null {
+  if (estado === 'nuevo' || estado === 'recibido') return 'order_items.manage'
+  if (estado === 'en_preparacion' || estado === 'listo') return 'order_items.cancel_in_progress'
+  return null
+}
 
 interface OrderPanelProps {
   order: OrderDetailResponse
   canManageItems: boolean
+  canCancelInProgress: boolean
+  canDeliver: boolean
   onCancelItem: (item: OrderItemResponse) => void
   cancelingItemId: string | null
+  onDeliverItem: (item: OrderItemResponse) => void
+  deliveringItemId: string | null
   onSendToKitchen: () => void
   sending: boolean
   sendResults: SendResult[] | null
@@ -27,18 +40,25 @@ interface OrderPanelProps {
 }
 
 /**
- * Zona panel de orden del Detalle de Orden (§E.2): ítems con nombre
+ * Zona panel de orden del Detalle de Orden (§E.2/§E.3): ítems con nombre
  * resuelto vía `CatalogLookup`, total, envío a cocina por lote (D2, con
- * manejo explícito de fallos parciales) y cancelación en tramo
- * nuevo/recibido. Nunca optimista (§L) — cada acción espera la respuesta
- * real antes de reflejarse (el refetch completo de la orden lo dispara el
+ * manejo explícito de fallos parciales), cancelación escalonada por tramo
+ * (nuevo/recibido con `order_items.manage`, en_preparacion/listo con
+ * `order_items.cancel_in_progress`) y entrega (`listo -> entregado`,
+ * `order_items.deliver` — acción del garzón, nunca de la Vista de Cocina,
+ * decisión F). Nunca optimista (§L) — cada acción espera la respuesta real
+ * antes de reflejarse (el refetch completo de la orden lo dispara el
  * caller, `OrdenPosPage`).
  */
 export function OrderPanel({
   order,
   canManageItems,
+  canCancelInProgress,
+  canDeliver,
   onCancelItem,
   cancelingItemId,
+  onDeliverItem,
+  deliveringItemId,
   onSendToKitchen,
   sending,
   sendResults,
@@ -47,6 +67,13 @@ export function OrderPanel({
   const catalog = useCatalog()
   const pendingItems = order.items.filter((item) => item.estado === 'nuevo')
   const canSendToKitchen = canManageItems && pendingItems.length > 0
+
+  function canCancel(estado: OrderItemState): boolean {
+    const required = requiredCancelPermission(estado)
+    if (required === 'order_items.manage') return canManageItems
+    if (required === 'order_items.cancel_in_progress') return canCancelInProgress
+    return false
+  }
 
   return (
     <div className="flex flex-col gap-4">
@@ -58,9 +85,12 @@ export function OrderPanel({
             <OrderItemRow
               key={item.id}
               item={item}
-              canCancel={canManageItems && CANCELLABLE_STATES.includes(item.estado as OrderItemState)}
+              canCancel={canCancel(item.estado as OrderItemState)}
               canceling={cancelingItemId === item.id}
               onCancel={() => onCancelItem(item)}
+              canDeliver={canDeliver && item.estado === 'listo'}
+              delivering={deliveringItemId === item.id}
+              onDeliver={() => onDeliverItem(item)}
               productName={catalog.getProductName(item.product_id)}
               variantName={item.product_variant_id ? catalog.getVariantName(item.product_variant_id) : null}
               modifierNames={item.modifiers.map((m) => catalog.getModifierName(m.modifier_id))}
@@ -90,6 +120,9 @@ function OrderItemRow({
   canCancel,
   canceling,
   onCancel,
+  canDeliver,
+  delivering,
+  onDeliver,
   productName,
   variantName,
   modifierNames,
@@ -98,6 +131,9 @@ function OrderItemRow({
   canCancel: boolean
   canceling: boolean
   onCancel: () => void
+  canDeliver: boolean
+  delivering: boolean
+  onDeliver: () => void
   productName: string
   variantName: string | null
   modifierNames: string[]
@@ -117,6 +153,11 @@ function OrderItemRow({
       <div className="flex shrink-0 flex-col items-end gap-1.5">
         <span className="text-gray-600">${item.precio_unitario}</span>
         <OrderItemStatusBadge estado={item.estado as OrderItemState} />
+        {canDeliver && (
+          <Button type="button" variant="secondary" size="sm" onClick={onDeliver} isLoading={delivering}>
+            Marcar entregado
+          </Button>
+        )}
         {canCancel && (
           <Button type="button" variant="ghost" size="sm" onClick={onCancel} isLoading={canceling}>
             Cancelar

@@ -7,25 +7,38 @@ import { Input } from '@/components/ui/Input'
 import { Button } from '@/components/ui/Button'
 import { LoadingState, ErrorState } from '@/components/ui/States'
 
-export interface CancelItemPayload {
+export interface CancellationPayload {
   cancellationReasonId: string
   detalle: string | null
 }
 
-interface CancelItemModalProps {
+interface CancellationModalProps {
   open: boolean
+  title: string
+  confirmLabel: string
   onClose: () => void
-  onConfirm: (payload: CancelItemPayload) => void
+  onConfirm: (payload: CancellationPayload) => void
   submitting: boolean
 }
 
 /**
- * Cancelación de ítem en tramo nuevo/recibido (`order_items.manage`) —
- * la cancelación en en_preparacion/listo (`order_items.cancel_in_progress`)
- * es Bloque 3, no se construye acá. Motivo obligatorio, mismo patrón que
- * `POST /orders/{id}/cancel` (§H).
+ * Modal de motivo de cancelación, genérico (Bloque 3): el mismo componente
+ * cubre las tres cancelaciones del módulo — ítem en nuevo/recibido
+ * (`order_items.manage`, Bloque 2), ítem en en_preparacion/listo
+ * (`order_items.cancel_in_progress`, Bloque 3) y anulación completa de
+ * orden (`orders.cancel`, Bloque 3) — las tres comparten exactamente el
+ * mismo contrato: `cancellation_reason_id` obligatorio + `cancelacion_detalle`
+ * opcional (§H). El caller decide a qué endpoint pegarle según qué target
+ * tiene guardado al abrir el modal.
  */
-export function CancelItemModal({ open, onClose, onConfirm, submitting }: CancelItemModalProps) {
+export function CancellationModal({
+  open,
+  title,
+  confirmLabel,
+  onClose,
+  onConfirm,
+  submitting,
+}: CancellationModalProps) {
   const reasonsResource = useApiResource(() => listCancellationReasons(), open)
   const [reasonId, setReasonId] = useState('')
   const [detalle, setDetalle] = useState('')
@@ -45,7 +58,7 @@ export function CancelItemModal({ open, onClose, onConfirm, submitting }: Cancel
     <Modal
       open={open}
       onClose={onClose}
-      title="Cancelar ítem"
+      title={title}
       footer={
         <>
           <Button type="button" variant="secondary" onClick={onClose} disabled={submitting}>
@@ -58,7 +71,7 @@ export function CancelItemModal({ open, onClose, onConfirm, submitting }: Cancel
             disabled={!reasonId || submitting}
             isLoading={submitting}
           >
-            Confirmar cancelación
+            {confirmLabel}
           </Button>
         </>
       }

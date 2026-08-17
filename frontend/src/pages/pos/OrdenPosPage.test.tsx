@@ -32,6 +32,7 @@ function renderAt(orderId: string) {
         <CatalogProvider>
           <Routes>
             <Route path="/pos/ordenes/:orderId" element={<OrdenPosPage />} />
+            <Route path="/pos" element={<p>vista-de-mesas</p>} />
           </Routes>
         </CatalogProvider>
       </ToastProvider>
@@ -234,9 +235,9 @@ function mockBackend(options: MockOptions) {
       return jsonResponse(updated)
     }
 
-    const cancelMatch = /^\/api\/v1\/orders\/[^/]+\/items\/([^/]+)\/cancel$/.exec(url.pathname)
-    if (cancelMatch && method === 'POST') {
-      const itemId = cancelMatch[1]!
+    const cancelItemMatch = /^\/api\/v1\/orders\/[^/]+\/items\/([^/]+)\/cancel$/.exec(url.pathname)
+    if (cancelItemMatch && method === 'POST') {
+      const itemId = cancelItemMatch[1]!
       currentOrder = {
         ...currentOrder,
         items: currentOrder.items.map((item) =>
@@ -252,6 +253,29 @@ function mockBackend(options: MockOptions) {
       }
       const updated = currentOrder.items.find((item) => item.id === itemId)!
       return jsonResponse(updated)
+    }
+
+    const deliverMatch = /^\/api\/v1\/orders\/[^/]+\/items\/([^/]+)\/deliver$/.exec(url.pathname)
+    if (deliverMatch && method === 'POST') {
+      const itemId = deliverMatch[1]!
+      currentOrder = {
+        ...currentOrder,
+        items: currentOrder.items.map((item) =>
+          item.id === itemId ? { ...item, estado: 'entregado' } : item,
+        ),
+      }
+      const updated = currentOrder.items.find((item) => item.id === itemId)!
+      return jsonResponse(updated)
+    }
+
+    if (url.pathname === `/api/v1/orders/${currentOrder.id}/cancel` && method === 'POST') {
+      currentOrder = {
+        ...currentOrder,
+        estado_servicio: 'anulada',
+        cancellation_reason_id: body?.cancellation_reason_id as string,
+        cancelacion_detalle: (body?.cancelacion_detalle as string | null) ?? null,
+      }
+      return jsonResponse(currentOrder)
     }
 
     throw new Error(`Ruta no mockeada: ${method} ${url.pathname}`)
@@ -374,5 +398,93 @@ describe('OrdenPosPage', () => {
     expect(screen.getByRole('button', { name: /Papas fritas/ })).toBeDisabled()
     expect(screen.queryByRole('button', { name: /Enviar a cocina/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Cancelar' })).not.toBeInTheDocument()
+  })
+
+  it('entrega (listo→entregado): con order_items.deliver, marca el ítem entregado', async () => {
+    mockUseAuth.mockReturnValue({ hasPermission: (code: string) => code === 'order_items.deliver' })
+    const item = makeItem({ id: 'item-listo', product_id: PRODUCT_SIMPLE.id, estado: 'listo' })
+    const { calls } = mockBackend({ order: makeOrder([item]) })
+    const user = userEvent.setup()
+
+    renderAt('order-1')
+
+    await user.click(await screen.findByRole('button', { name: 'Marcar entregado' }))
+
+    await waitFor(() => expect(screen.getByText('Entregado')).toBeInTheDocument())
+    expect(
+      calls.some((c) => c.pathname === '/api/v1/orders/order-1/items/item-listo/deliver' && c.method === 'POST'),
+    ).toBe(true)
+  })
+
+  describe('permisos de cancelación por tramo (§O)', () => {
+    function fourTramoOrder() {
+      return makeOrder([
+        makeItem({ id: 'item-nuevo', estado: 'nuevo' }),
+        makeItem({ id: 'item-recibido', estado: 'recibido' }),
+        makeItem({ id: 'item-prep', estado: 'en_preparacion' }),
+        makeItem({ id: 'item-listo', estado: 'listo' }),
+      ])
+    }
+
+    it('COCINA (solo order_items.update_kitchen_status): sin ningún botón de cancelar, entregar ni anular', async () => {
+      mockUseAuth.mockReturnValue({
+        hasPermission: (code: string) => code === 'order_items.update_kitchen_status',
+      })
+      mockBackend({ order: fourTramoOrder() })
+
+      renderAt('order-1')
+
+      await screen.findByText('Papas fritas')
+      expect(screen.queryAllByRole('button', { name: 'Cancelar' })).toHaveLength(0)
+      expect(screen.queryByRole('button', { name: 'Marcar entregado' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Anular orden' })).not.toBeInTheDocument()
+    })
+
+    it('GARZÓN/CAJERO (manage + deliver, sin cancel_in_progress): cancela nuevo/recibido, no en_preparacion/listo, sin anular orden', async () => {
+      mockUseAuth.mockReturnValue({
+        hasPermission: (code: string) =>
+          ['orders.create', 'orders.view', 'order_items.manage', 'order_items.deliver'].includes(code),
+      })
+      mockBackend({ order: fourTramoOrder() })
+
+      renderAt('order-1')
+
+      await screen.findByText('Papas fritas')
+      expect(screen.queryAllByRole('button', { name: 'Cancelar' })).toHaveLength(2)
+      expect(screen.getByRole('button', { name: 'Marcar entregado' })).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Anular orden' })).not.toBeInTheDocument()
+    })
+
+    it('GERENTE/ADMIN (todos los permisos): cancela cualquier tramo y puede anular la orden', async () => {
+      mockUseAuth.mockReturnValue({ hasPermission: () => true })
+      mockBackend({ order: fourTramoOrder() })
+
+      renderAt('order-1')
+
+      await screen.findByText('Papas fritas')
+      expect(screen.queryAllByRole('button', { name: 'Cancelar' })).toHaveLength(4)
+      expect(screen.getByRole('button', { name: 'Marcar entregado' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Anular orden' })).toBeInTheDocument()
+    })
+  })
+
+  it('anular orden (orders.cancel): pide motivo, anula y navega de vuelta a Mesas', async () => {
+    mockUseAuth.mockReturnValue({ hasPermission: () => true })
+    const item = makeItem({ id: 'item-1', product_id: PRODUCT_SIMPLE.id, estado: 'nuevo' })
+    const { calls } = mockBackend({ order: makeOrder([item]) })
+    const user = userEvent.setup()
+
+    renderAt('order-1')
+
+    await user.click(await screen.findByRole('button', { name: 'Anular orden' }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveAccessibleName('Anular orden')
+    await user.selectOptions(within(dialog).getByLabelText('Motivo'), 'reason-1')
+    await user.click(within(dialog).getByRole('button', { name: 'Confirmar anulación' }))
+
+    await waitFor(() => expect(screen.getByText('vista-de-mesas')).toBeInTheDocument())
+    const cancelCall = calls.find((c) => c.pathname === '/api/v1/orders/order-1/cancel' && c.method === 'POST')
+    expect(cancelCall?.body).toMatchObject({ cancellation_reason_id: 'reason-1' })
   })
 })

@@ -528,11 +528,36 @@ export interface CancelOrderItemPayload {
 }
 
 /** Permiso resuelto dinámicamente server-side según el estado real del
- * ítem (order_items.manage en nuevo/recibido, order_items.cancel_in_progress
- * en en_preparacion/listo — este bloque solo ejercita el primer tramo). */
+ * ítem: `order_items.manage` en nuevo/recibido, `order_items.cancel_in_progress`
+ * en en_preparacion/listo (Bloque 3). */
 export const cancelOrderItem = (
   orderId: string,
   itemId: string,
   payload: CancelOrderItemPayload,
 ): Promise<OrderItemResponse> =>
   apiRequest(`/orders/${orderId}/items/${itemId}/cancel`, { method: 'POST', body: payload })
+
+/** `recibido -> en_preparacion -> listo` (Vista de Cocina, §E.3). Un salto
+ * (ej. recibido -> listo directo) es rechazado por el backend. */
+export const updateKitchenStatus = (
+  orderId: string,
+  itemId: string,
+  estado: 'en_preparacion' | 'listo',
+): Promise<OrderItemResponse> =>
+  apiRequest(`/orders/${orderId}/items/${itemId}/kitchen-status`, { method: 'PATCH', body: { estado } })
+
+/** `listo -> entregado`, sin body (§H) — acción del garzón en el panel de
+ * orden, nunca de la Vista de Cocina (decisión F, §E.3). */
+export const deliverItem = (orderId: string, itemId: string): Promise<OrderItemResponse> =>
+  apiRequest(`/orders/${orderId}/items/${itemId}/deliver`, { method: 'POST' })
+
+export interface CancelOrderPayload {
+  cancellation_reason_id: string
+  cancelacion_detalle?: string | null
+}
+
+/** Anulación completa de orden (`orders.cancel`, exclusivo GERENTE/ADMIN) —
+ * cascada de cancelación de ítems pendientes y liberación de la mesa ya
+ * las hace el backend, no el frontend (§H). */
+export const cancelOrder = (orderId: string, payload: CancelOrderPayload): Promise<OrderDetailResponse> =>
+  apiRequest(`/orders/${orderId}/cancel`, { method: 'POST', body: payload })
