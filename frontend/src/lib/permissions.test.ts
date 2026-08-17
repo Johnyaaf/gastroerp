@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { groupPermissions, PERMISSIONS_CATALOG } from './permissions'
 
 describe('PERMISSIONS_CATALOG', () => {
-  it('tiene los 24 códigos reales del catálogo vivo del backend', () => {
-    expect(PERMISSIONS_CATALOG).toHaveLength(24)
+  it('tiene los 31 códigos reales del catálogo vivo del backend (24 Módulo 01 + 7 Módulo 02)', () => {
+    expect(PERMISSIONS_CATALOG).toHaveLength(31)
   })
 
   it('no tiene códigos duplicados', () => {
@@ -34,6 +34,19 @@ describe('groupPermissions', () => {
       'payment_methods.manage',
       'pos_terminals.view',
       'pos_terminals.manage',
+    ])
+  })
+
+  it('agrupa los 7 códigos del Módulo 02 bajo Órdenes / Ítems de orden', () => {
+    const groups = groupPermissions()
+    const ordenes = groups.find((g) => g.group === 'Órdenes')
+    const itemsDeOrden = groups.find((g) => g.group === 'Ítems de orden')
+    expect(ordenes?.permissions.map((p) => p.code)).toEqual(['orders.create', 'orders.view', 'orders.cancel'])
+    expect(itemsDeOrden?.permissions.map((p) => p.code)).toEqual([
+      'order_items.manage',
+      'order_items.update_kitchen_status',
+      'order_items.deliver',
+      'order_items.cancel_in_progress',
     ])
   })
 })

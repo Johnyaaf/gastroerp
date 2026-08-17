@@ -20,6 +20,7 @@ import type {
   ModifierGroupResponse,
   ModifierResponse,
   OrderDetailResponse,
+  OrderItemResponse,
   OrderResponse,
   Page,
   PaymentMethodResponse,
@@ -512,3 +513,26 @@ export const listOrders = (params?: ListOrdersParams): Promise<Page<OrderRespons
   apiRequest(withQuery('/orders', params))
 
 export const getOrder = (id: string): Promise<OrderDetailResponse> => apiRequest(`/orders/${id}`)
+
+/** POST /orders/{id}/items — devuelve solo el ítem creado, no la orden completa (§H). */
+export const addOrderItem = (orderId: string, payload: CreateOrderItemPayload): Promise<OrderItemResponse> =>
+  apiRequest(`/orders/${orderId}/items`, { method: 'POST', body: payload })
+
+/** Sin body (§H). */
+export const sendItemToKitchen = (orderId: string, itemId: string): Promise<OrderItemResponse> =>
+  apiRequest(`/orders/${orderId}/items/${itemId}/send-to-kitchen`, { method: 'POST' })
+
+export interface CancelOrderItemPayload {
+  cancellation_reason_id: string
+  cancelacion_detalle?: string | null
+}
+
+/** Permiso resuelto dinámicamente server-side según el estado real del
+ * ítem (order_items.manage en nuevo/recibido, order_items.cancel_in_progress
+ * en en_preparacion/listo — este bloque solo ejercita el primer tramo). */
+export const cancelOrderItem = (
+  orderId: string,
+  itemId: string,
+  payload: CancelOrderItemPayload,
+): Promise<OrderItemResponse> =>
+  apiRequest(`/orders/${orderId}/items/${itemId}/cancel`, { method: 'POST', body: payload })

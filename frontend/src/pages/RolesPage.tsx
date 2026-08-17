@@ -18,7 +18,7 @@ const ALL_CODES = PERMISSION_GROUPS.flatMap((g) => g.permissions.map((p) => p.co
 /**
  * Pantalla Roles y permisos (05_FRONTEND_MODULE_01_SPEC.md §2.6): lista de
  * los 6 roles del sistema (siempre ≤6, sin paginación) + matriz de
- * checkboxes por los 24 permisos reales agrupados por entidad
+ * checkboxes por los 31 permisos reales agrupados por entidad
  * (lib/permissions.ts — ver esa nota sobre el conteo real vs. la cita
  * desactualizada de la spec).
  */

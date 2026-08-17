@@ -3,6 +3,7 @@ import { ArrowLeft, LogOut } from 'lucide-react'
 import { Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '@/auth/AuthContext'
 import { LocationSelector } from '@/location/LocationSelector'
+import { CatalogProvider } from './CatalogContext'
 
 /**
  * Layout del modo POS (07_FRONTEND_MODULE_02_SPEC.md §D): pantalla completa
@@ -10,6 +11,11 @@ import { LocationSelector } from '@/location/LocationSelector'
  * operación que requiere el POS es incompatible con la densidad de un panel
  * de configuración. Se monta en su propia rama de rutas en App.tsx (no
  * anidado bajo AppShell), con su propio `<LocationProvider>`.
+ *
+ * `<CatalogProvider>` (§J) vive acá, no en `OrdenPosPage`: el catálogo se
+ * construye "una vez al entrar al modo POS", transversal a todas las
+ * pantallas (Mesas, Detalle de Orden, y la futura Vista de Cocina del
+ * Bloque 3), no solo a la del detalle.
  */
 export function PosLayout() {
   const { me, logout } = useAuth()
@@ -57,7 +63,9 @@ export function PosLayout() {
       </header>
 
       <main className="flex-1 overflow-y-auto p-4 sm:p-6">
-        <Outlet />
+        <CatalogProvider>
+          <Outlet />
+        </CatalogProvider>
       </main>
     </div>
   )

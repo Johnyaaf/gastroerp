@@ -14,6 +14,11 @@
  * existe en 04_MODULE_01_SPEC.md (el contenido real más cercano es "§I.
  * Permisos (matriz resumen)", una tabla por función, no una enumeración de
  * códigos).
+ *
+ * +7 códigos del Módulo 02 (`orders.*`, `order_items.*`), agregados en el
+ * Bloque 2 del frontend POS — labels copiados literalmente de
+ * `backend/gastroerp/domain/permissions/catalog.py` (grupos `pos.orders` /
+ * `pos.order_items`). 31 códigos en total.
  */
 export interface PermissionDef {
   code: string
@@ -77,6 +82,25 @@ export const PERMISSIONS_CATALOG: PermissionDef[] = [
     code: 'modifier_groups.manage',
     label: 'Crear, editar y desactivar grupos de modificadores y sus modificadores',
     group: 'Grupos de modificadores',
+  },
+  { code: 'orders.create', label: 'Crear una orden (mesa o mostrador)', group: 'Órdenes' },
+  { code: 'orders.view', label: 'Ver órdenes de la empresa/local', group: 'Órdenes' },
+  { code: 'orders.cancel', label: 'Anular una orden completa', group: 'Órdenes' },
+  {
+    code: 'order_items.manage',
+    label: 'Agregar ítems a una orden y cancelarlos desde nuevo/recibido',
+    group: 'Ítems de orden',
+  },
+  {
+    code: 'order_items.update_kitchen_status',
+    label: 'Transicionar un ítem entre recibido, en preparación y listo',
+    group: 'Ítems de orden',
+  },
+  { code: 'order_items.deliver', label: 'Marcar un ítem como entregado', group: 'Ítems de orden' },
+  {
+    code: 'order_items.cancel_in_progress',
+    label: 'Cancelar un ítem en en preparación o listo (exclusivo GERENTE/ADMIN, con motivo)',
+    group: 'Ítems de orden',
   },
 ]
 
