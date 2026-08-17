@@ -1,5 +1,7 @@
 """Tests de variantes de producto (04_MODULE_01_SPEC.md §D.8)."""
 
+import uuid
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -147,6 +149,72 @@ async def test_eliminar_variante(client: AsyncClient, db_session: AsyncSession) 
     )
     assert list_response.json()["items"] == []
     assert list_response.json()["total"] == 0
+
+
+@pytest.mark.asyncio
+async def test_eliminar_variante_con_order_item_asociado_devuelve_409_legible(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Fix puntual (no Módulo 03): la FK real `fk_order_items_product_variant_id`
+    ya protege los datos (ON DELETE por default de Postgres, NO ACTION,
+    verificado contra `gastroerp_test`) — lo que faltaba era traducir la
+    `IntegrityError` cruda a un 409 legible en vez de un 500 sin manejar."""
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    # Calculado una sola vez: el fix bajo prueba hace `session.rollback()`
+    # dentro de la misma sesión que comparten los factories de este test
+    # (patrón SAVEPOINT de `db_session`), lo que expira el objeto ORM
+    # `admin` en memoria — volver a tocar sus atributos después del rollback
+    # (ej. llamando `auth_header_for(admin)` de nuevo) dispararía una carga
+    # perezosa fuera de un contexto async válido. No es un problema del fix,
+    # es del fixture de test compartiendo sesión; se evita reusando el
+    # header ya calculado.
+    headers = auth_header_for(admin)
+    product = await _create_product(client, admin, category)
+
+    create_response = await client.post(
+        f"/api/v1/products/{product['id']}/variants",
+        json={"nombre": "Grande"},
+        headers=headers,
+    )
+    variant_id = create_response.json()["id"]
+
+    order_response = await client.post(
+        "/api/v1/orders",
+        json={
+            "client_request_id": str(uuid.uuid4()),
+            "location_id": str(location.id),
+            "tipo": "mostrador",
+            "items": [
+                {
+                    "client_request_id": str(uuid.uuid4()),
+                    "product_id": product["id"],
+                    "product_variant_id": variant_id,
+                    "cantidad": "1",
+                }
+            ],
+        },
+        headers=headers,
+    )
+    assert order_response.status_code == 201
+
+    delete_response = await client.delete(
+        f"/api/v1/products/{product['id']}/variants/{variant_id}", headers=headers
+    )
+    assert delete_response.status_code == 409
+    assert "ventas asociadas" in delete_response.json()["detail"]
+
+    # La variante NO se borró: la transacción abortada por la FK se
+    # revirtió (rollback) antes de responder, no dejó la sesión inutilizable
+    # ni la variante en un estado intermedio.
+    list_response = await client.get(
+        f"/api/v1/products/{product['id']}/variants", headers=headers
+    )
+    assert list_response.json()["total"] == 1
+    assert list_response.json()["items"][0]["id"] == variant_id
 
 
 @pytest.mark.asyncio

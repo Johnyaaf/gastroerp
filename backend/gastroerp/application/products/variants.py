@@ -1,11 +1,14 @@
 """
 Casos de uso de variantes de producto (04_MODULE_01_SPEC.md §D.8).
 
-`Eliminar variante` es DELETE físico en este incremento porque la regla
-condicional de la spec ("solo si no tiene ventas históricas asociadas") es
-siempre verdadera todavía: el módulo de Pedidos/`order_items` no existe. Debe
-cambiarse a soft-delete + verificación de historial cuando exista ese módulo
-(deuda técnica anotada en la entrega).
+`Eliminar variante` es DELETE físico. La regla condicional de la spec
+("solo si no tiene ventas históricas asociadas") la garantiza hoy la FK real
+`fk_order_items_product_variant_id` (`ON DELETE` por default de Postgres,
+NO ACTION — verificado contra `gastroerp_test`), no una verificación previa
+en este módulo: `delete_variant` intenta el DELETE físico igual y traduce la
+violación de esa FK específica a un `ConflictError` legible (fix puntual,
+no Módulo 03 — Recetas/Historial de ventas, que eventualmente podría
+reemplazar esto por soft-delete real).
 
 D.8 no trae una línea "Auditoría:" explícita como el resto de las pantallas,
 pero se audita igual por consistencia con la regla general de
@@ -17,6 +20,7 @@ import uuid
 from decimal import Decimal
 
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from gastroerp.application.auth.context import AuthContext
@@ -29,8 +33,18 @@ from gastroerp.application.products.shared import (
     get_product_or_404,
     write_product_audit,
 )
-from gastroerp.domain.errors import NotFoundError, ValidationError
+from gastroerp.domain.errors import ConflictError, NotFoundError, ValidationError
 from gastroerp.domain.products.models import ProductVariant
+
+_VARIANT_IN_USE_FK = "fk_order_items_product_variant_id"
+# 23503 = foreign_key_violation (clase 23, Integrity Constraint Violation) —
+# código SQLSTATE de Postgres, estable sin importar el idioma del server
+# (a diferencia del texto del mensaje, que sí se traduce; asyncpg además
+# reconstruye el objeto de excepción al cruzar el driver y no conserva el
+# atributo `constraint_name` del error original — el nombre de la
+# constraint sigue apareciendo literal dentro del mensaje, eso sí es
+# confiable, verificado contra el mensaje real de Postgres).
+_FOREIGN_KEY_VIOLATION_SQLSTATE = "23503"
 
 
 async def _assert_unique_variant_name(
@@ -183,7 +197,18 @@ async def delete_variant(
     variant = await _get_variant_or_404(session, actor, product_id, variant_id)
     valor_anterior = _snapshot(variant)
 
-    await session.execute(delete(ProductVariant).where(ProductVariant.id == variant.id))
+    try:
+        await session.execute(delete(ProductVariant).where(ProductVariant.id == variant.id))
+    except IntegrityError as exc:
+        await session.rollback()
+        if getattr(exc.orig, "sqlstate", None) == _FOREIGN_KEY_VIOLATION_SQLSTATE and _VARIANT_IN_USE_FK in str(
+            exc.orig
+        ):
+            raise ConflictError(
+                "No se puede eliminar la variante: tiene ventas asociadas. "
+                "Desactívela en su lugar."
+            ) from exc
+        raise
 
     await write_product_audit(
         session,
