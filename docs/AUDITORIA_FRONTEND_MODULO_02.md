@@ -313,29 +313,22 @@ Módulo 02 por esta necesidad.
 
 ---
 
-## 15. Contratos pendientes de verificación — lista final, exacta
+## 15. Contratos — TODOS VERIFICADOS con evidencia real (no descripción)
 
-Ninguno de estos siete puntos se puede dar por asumido en
-`07_FRONTEND_MODULE_02_SPEC.md`. Es la única razón por la que ese
-documento no se produce todavía:
+Confirmados por Codex contra `api/v1/orders.py` y requests reales (DB de
+test, transacción revertida). Ver el detalle completo de bodies/schemas
+en `07_FRONTEND_MODULE_02_SPEC.md §H` — no se repite aquí para no
+duplicar la fuente de verdad.
 
-1. Body exacto de `POST /orders` — campos, cuáles son obligatorios,
-   cuáles opcionales (`tipo`, `table_id`, ¿algo más?).
-2. Body exacto de `POST /orders/{id}/items` — cómo se envían
-   `product_id`, `product_variant_id`, cantidad, comentario, y el array
-   de modificadores seleccionados.
-3. Query params reales que acepta `GET /orders` (filtros de estado,
-   local, mesa, fecha — ¿existen todos, alguno, ninguno?).
-4. Si `GET /orders/{id}` devuelve los `order_items` anidados en la misma
-   respuesta, o hace falta una llamada aparte.
-5. Si `GET /orders` pagina de verdad (`limit`/`offset` funcionando, no
-   solo declarado como intención de diseño).
-6. Estructura real de un error 409 — ¿trae algún detalle útil para
-   mostrarle al usuario qué cambió, o es un conflicto genérico sin
-   cuerpo informativo?
-7. Forma exacta de `OrderItemResponse` completo (todos los campos, no
-   solo los que cambiaron) y de `OrderResponse` completo — para poder
-   tipar el cliente API sin adivinar ningún campo.
+**Dos hallazgos de Codex, no bugs, pero afectan decisiones de diseño del
+frontend, incorporados a la especificación Code-Ready:**
+- `estado` en `GET /orders` no tiene validación — un typo devuelve 0
+  resultados en silencio, no un error. El frontend debe usar una lista
+  fija de valores conocidos (dropdown/constante), nunca un input libre.
+- Ninguna respuesta de órdenes trae nombres (`product_id`,
+  `modifier_id`, etc., nunca `nombre`) — el frontend necesita cruzar
+  contra los catálogos ya existentes del Módulo 01 para mostrar una
+  comanda legible.
 
 ---
 
