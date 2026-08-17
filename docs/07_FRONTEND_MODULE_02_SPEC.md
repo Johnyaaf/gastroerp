@@ -1,6 +1,6 @@
 # GastroERP — Módulo 02: Frontend POS (Especificación)
 
-**Versión:** 1.0 — CODE-READY
+**Versión:** 1.1 — FINAL, frontend completo (3 bloques). Cocina incluye variante/modificadores (aprobado retro), filtro de Cocina cerrado con invariante demostrada
 **Depende de:** `06_MODULE_02_SPEC.md` v1.5 (backend, cerrado),
 `AUDITORIA_FRONTEND_MODULO_02.md` v0.2 (decisiones D1-D4 cerradas, 7
 contratos verificados con evidencia real), `05_FRONTEND_MODULE_01_SPEC.md`
@@ -108,16 +108,28 @@ Cocina (ítem de navegación propio dentro del modo POS, visible solo con
 - **Objetivo:** operar las transiciones de preparación ya construidas en
   backend, sin ningún elemento de un futuro KDS (sin estaciones, sin
   tiempos, sin alertas).
-- **Datos:** `GET /orders?location_id=X&estado=en_preparacion` (y
-  `estado=abierta` si hay ítems `recibido` en órdenes que aún no
-  arrancaron su primer ítem — a definir en implementación cuál
-  combinación de filtros trae los ítems relevantes; no es una decisión de
-  negocio, es un detalle de consulta).
+- **Datos:** `GET /orders?location_id=X&estado=en_preparacion` **(cerrado
+  al construir el Bloque 3, con invariante demostrada, no solo probado):**
+  todo `order_item` en `recibido`/`en_preparacion` pertenece siempre a una
+  orden con `estado_servicio = en_preparacion` — consecuencia directa de
+  cómo el backend recalcula ese estado (§E de este documento). Una sola
+  llamada alcanza, no hace falta combinar `estado=abierta`. El detalle de
+  cada orden (`items[]`) se obtiene con `GET /orders/{id}` por cada orden
+  encontrada — sin endpoint bulk, es N+1 por ciclo de polling, mismo
+  límite ya aceptado para `CatalogLookup` (§O).
 - **Layout:** lista simple de ítems en `recibido`/`en_preparacion`,
   agrupados por orden (número de orden + mesa/mostrador), con nombre
-  resuelto (mismo cruce cliente que E.2), cantidad, comentario. Botón
-  grande por ítem: "Iniciar preparación" (`recibido → en_preparacion`) o
-  "Marcar listo" (`en_preparacion → listo`) según su estado actual —
+  resuelto (mismo cruce cliente que E.2), cantidad, comentario. **Ampliado
+  al cerrar el Bloque 3 (aprobado, retro-documentado):** también muestra
+  variante y modificadores resueltos vía `CatalogLookup` — el texto
+  original de esta sección solo pedía "nombre, cantidad, comentario", pero
+  una vista de cocina sin esa información es operacionalmente inútil
+  (cocina necesita saber "sin cebolla" o el tamaño para preparar bien). No
+  es una funcionalidad nueva, es dato ya disponible en la misma fuente que
+  ya se consulta — se aprueba porque cumple la vara de "necesario para que
+  la vista mínima sea real", no la de "podría ser útil". Botón grande por
+  ítem: "Iniciar preparación" (`recibido → en_preparacion`) o "Marcar
+  listo" (`en_preparacion → listo`) según su estado actual —
   `PATCH .../kitchen-status`.
 - **No incluye:** entrega (`listo → entregado` es acción del garzón, E.2
   o una acción rápida ahí, no de esta vista — decisión F del Módulo 02,
