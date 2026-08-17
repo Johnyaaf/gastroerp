@@ -147,10 +147,16 @@ anular un pago de una orden cerrada ya es una acción restringida (§G).
    `monto` directamente para pagos en efectivo — envía `monto_recibido`,
    el servidor calcula `monto` (capado al saldo pendiente) y `vuelto`.
    Para medios no efectivo, `monto_recibido = monto`, `vuelto` siempre 0.
-5. **Anulación de pago (D8):** requiere motivo (`cancellation_reason_id`).
-   Si el pago pertenece a una orden `cerrada` y su anulación rompe el
-   cuadre, la orden vuelve a `servida` automáticamente, en la misma
-   transacción — nunca queda una orden `cerrada` con un cuadre falso.
+5. **Anulación de pago (D8), escalada por severidad:** requiere motivo
+   (`cancellation_reason_id`) en ambos casos. Si el pago pertenece a una
+   orden **todavía `servida`** (no cerrada), anularlo solo requiere
+   `payments.void` (GERENTE/ADMIN). Si el pago pertenece a una orden **ya
+   `cerrada`**, anularlo requiere `payments.void_after_close`
+   (**exclusivo de ADMIN**) — porque esa anulación reabre la orden a
+   `servida` automáticamente, en la misma transacción, deshaciendo un
+   cierre que un cajero o garzón ya había completado. Nunca queda una
+   orden `cerrada` con un cuadre falso, y nunca la reabre nadie por debajo
+   de ADMIN.
 6. **Propina y descuento (D6):** se capturan como parte del flujo de
    cobro, a nivel de orden (`orders.propina_total`/`descuento_total`) —
    **decisión de implementación pendiente, no de negocio:** si se editan
@@ -172,7 +178,10 @@ anular un pago de una orden cerrada ya es una acción restringida (§G).
 
 ## G. Permisos (RBAC)
 
-7 códigos nuevos:
+8 códigos nuevos (**corregido: eran 7, esta ronda de cierre agrega uno
+más**), con el mismo criterio de escalamiento por severidad ya usado en
+Módulo 02 para la cancelación de ítems (`order_items.manage` vs.
+`order_items.cancel_in_progress`):
 
 | Código | Acción |
 |---|---|
@@ -181,24 +190,19 @@ anular un pago de una orden cerrada ya es una acción restringida (§G).
 | `cash_sessions.view` | Ver turnos y su historial |
 | `cash_sessions.manage_movements` | Registrar ingresos/egresos/retiros manuales |
 | `payments.create` | Registrar un pago contra una orden |
-| `payments.void` | Anular un pago ya registrado |
+| `payments.void` | Anular un pago de una orden que **todavía no está `cerrada`** (sigue acumulando pagos parciales en `servida`) |
+| `payments.void_after_close` | **Nuevo, escalado.** Anular un pago de una orden que **ya está `cerrada`** — esto reabre la orden a `servida` (§E/§F.5), es la acción más sensible del módulo: deshace un cierre que un cajero o garzón ya había completado. **Exclusivo de ADMIN, ni siquiera GERENTE** — decisión explícita del Product Owner, distinta al resto de las anulaciones sensibles del sistema (que hasta ahora siempre incluían GERENTE). |
 | `orders.close` | Cerrar una orden (`servida → cerrada`) |
 
 **Preset propuesto por rol** (mismo criterio de siembra ya establecido):
 
 | Rol | Permisos |
 |---|---|
-| ADMIN | Los 7 |
-| GERENTE | Los 7 |
-| CAJERO | `cash_sessions.open, cash_sessions.close, cash_sessions.view, cash_sessions.manage_movements, payments.create, orders.close` — **sin `payments.void`** |
-| GARZÓN | `payments.create, orders.close, cash_sessions.view` (puede cobrar y cerrar, D5, pero no abre/cierra turno ni gestiona movimientos — eso es responsabilidad del cajero) — **propuesto, confirmar en revisión, ver nota abajo** |
+| ADMIN | Los 8 |
+| GERENTE | Los 7 restantes — **sin `payments.void_after_close`** |
+| CAJERO | `cash_sessions.open, cash_sessions.close, cash_sessions.view, cash_sessions.manage_movements, payments.create, orders.close` — sin ningún permiso de anulación de pago |
+| GARZÓN | `payments.create, orders.close, cash_sessions.view` — propuesto, confirmar en revisión, ver nota abajo |
 | COCINA, BODEGA | Ninguno |
-
-**Nota sobre `payments.void` — propuesto, no en ninguna decisión D1-D8
-explícita:** restringido a GERENTE/ADMIN, siguiendo el mismo criterio ya
-usado para anulaciones sensibles en Módulo 02 (`orders.cancel`,
-`order_items.cancel_in_progress`). Confírmalo o ajústalo al aprobar esta
-especificación.
 
 **Nota sobre el preset de GARZÓN:** D5 confirma que puede cobrar, pero no
 se especificó si también abre/cierra turno o gestiona movimientos
@@ -275,13 +279,25 @@ CUANDO el cajero intenta cerrarla
 ENTONCES el cierre se rechaza (422), informando el saldo pendiente.
 
 DADO una orden CERRADA con un único pago que cubría el total exacto
-CUANDO un GERENTE anula ese pago
+CUANDO un GERENTE intenta anular ese pago
+ENTONCES el sistema rechaza la operación — anular un pago de una orden
+  ya cerrada requiere payments.void_after_close, exclusivo de ADMIN,
+  GERENTE no alcanza.
+
+DADO la misma orden CERRADA
+CUANDO un ADMIN anula ese pago con motivo
 ENTONCES el pago queda anulado, y orders.estado_servicio vuelve
-  automáticamente a SERVIDA.
+  automáticamente a SERVIDA, en la misma transacción.
+
+DADO una orden SERVIDA (todavía no cerrada) con un pago parcial
+CUANDO un GERENTE anula ese pago con motivo
+ENTONCES la anulación se acepta (payments.void alcanza, la orden no
+  estaba cerrada — no hace falta escalar a ADMIN).
 
 DADO un GARZÓN
-CUANDO intenta anular un pago
-ENTONCES el sistema rechaza la operación (payments.void es GERENTE/ADMIN).
+CUANDO intenta anular cualquier pago, esté la orden cerrada o no
+ENTONCES el sistema rechaza la operación (ni payments.void ni
+  payments.void_after_close están en su preset).
 
 DADO una caja con un turno ya abierto
 CUANDO se intenta abrir un segundo turno en la misma cash_register
@@ -295,8 +311,10 @@ ENTONCES el sistema responde 409.
 Mismo estándar riguroso ya aplicado en Módulos 01/02: dominio (cálculo de
 vuelto, cálculo de cuadre), aplicación (casos felices + violaciones de
 cada regla de §F, contra PostgreSQL real), API (contrato + 4xx de §J),
-permisos (los 7 códigos, incluida la restricción de `payments.void`),
-auditoría, y **concurrencia obligatoria, con los escenarios ya
+permisos (los 8 códigos, incluida la distinción exacta entre
+`payments.void` y `payments.void_after_close` — GERENTE debe poder anular
+un pago de una orden `servida` pero no de una `cerrada`, ADMIN puede
+ambas), auditoría, y **concurrencia obligatoria, con los escenarios ya
 identificados en la auditoría §7**: apertura simultánea de turno en la
 misma caja, cierre simultáneo de la misma orden desde dos dispositivos,
 pago concurrente con anulación de orden en paralelo.
@@ -327,7 +345,8 @@ sincronización a ADMIN de empresas existentes, regla ya establecida).
 
 ## O. Confirmación
 
-**CODE-READY: casi.** Dos notas de §G (permiso `payments.void` y preset
-exacto de GARZÓN) están propuestas con criterio explícito, no cerradas
-por ninguna decisión D1-D8 literal — confírmalas o ajústalas al aprobar
-este documento, y con eso queda 100% cerrado para autorizar a Codex.
+**CODE-READY: casi.** `payments.void_after_close` ya quedó cerrado como
+exclusivo de ADMIN (decisión explícita). Queda una sola nota sin cerrar
+por decisión literal: el preset exacto de GARZÓN en §G (propuesto:
+cobra y cierra, pero no abre/gestiona turno) — confírmalo o ajústalo, y
+con eso la especificación queda 100% cerrada para autorizar a Codex.
