@@ -24,6 +24,7 @@ from gastroerp.api.v1 import (
     modifier_groups,
     orders,
     payment_methods,
+    payments,
     products,
     roles,
     tables,
@@ -70,3 +71,4 @@ gastroerp.include_router(modifier_groups.router, prefix="/api/v1")
 gastroerp.include_router(orders.router, prefix="/api/v1")
 gastroerp.include_router(cash_registers.router, prefix="/api/v1")
 gastroerp.include_router(cash_sessions.router, prefix="/api/v1")
+gastroerp.include_router(payments.router, prefix="/api/v1")

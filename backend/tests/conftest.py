@@ -34,6 +34,7 @@ from gastroerp.domain.companies.models import Company
 from gastroerp.domain.companies.validators import compute_check_digit
 from gastroerp.domain.kitchen_stations.models import KitchenStation
 from gastroerp.domain.locations.models import Location
+from gastroerp.domain.payment_methods.models import PaymentMethod
 from gastroerp.domain.products.models import Product
 from gastroerp.domain.roles.models import Role
 from gastroerp.domain.tables.models import Table
@@ -204,6 +205,22 @@ async def make_product(
     session.add(product)
     await session.flush()
     return product
+
+
+async def make_payment_method(
+    session: AsyncSession,
+    company: Company,
+    *,
+    nombre: str = "Efectivo",
+    tipo: str = "efectivo",
+    activo: bool = True,
+) -> PaymentMethod:
+    payment_method = PaymentMethod(
+        id=uuid.uuid4(), company_id=company.id, nombre=nombre, tipo=tipo, activo=activo
+    )
+    session.add(payment_method)
+    await session.flush()
+    return payment_method
 
 
 async def get_cancellation_reason(session: AsyncSession, *, codigo: str = "otro") -> CancellationReason:

@@ -1,15 +1,21 @@
 """
 Tests de aplicación del CRUD de cash_registers (08_MODULE_03_CAJA_SPEC.md
-v1.2 §H, §L "Aplicación"), sin pasar por HTTP — mismo criterio que
+v1.3 §H, §F.1b, §L "Aplicación"), sin pasar por HTTP — mismo criterio que
 `tests/application/test_cash_use_cases.py`.
 """
+
+from decimal import Decimal
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from gastroerp.application.auth.context import load_auth_context
 from gastroerp.application.cash import use_cases
-from gastroerp.application.cash.dto import CreateCashRegisterInput, UpdateCashRegisterInput
+from gastroerp.application.cash.dto import (
+    CreateCashRegisterInput,
+    OpenCashSessionInput,
+    UpdateCashRegisterInput,
+)
 from gastroerp.domain.errors import ForbiddenError, NotFoundError, ValidationError
 from tests.conftest import make_cash_register, make_company, make_location, make_user, seed_company
 
@@ -116,6 +122,44 @@ async def test_desactivar_y_reactivar_caja(db_session: AsyncSession) -> None:
 
     reactivated = await use_cases.activate_cash_register(db_session, actor, register.id)
     assert reactivated.activo is True
+
+
+@pytest.mark.asyncio
+async def test_desactivar_caja_con_turno_abierto_es_rechazado(db_session: AsyncSession) -> None:
+    """§F.1b (v1.3, gap real encontrado al cerrar el CRUD de
+    cash_registers): mismo patrón que kitchen_stations ("no desactivar una
+    estación con productos activos sin reubicarlos primero")."""
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    register = await make_cash_register(db_session, company, location)
+    actor = await _admin_context(db_session, company, location)
+
+    await use_cases.open_cash_session(
+        db_session, actor, OpenCashSessionInput(cash_register_id=register.id, fondo_inicial=Decimal("0"))
+    )
+
+    with pytest.raises(ValidationError):
+        await use_cases.deactivate_cash_register(db_session, actor, register.id)
+
+
+@pytest.mark.asyncio
+async def test_desactivar_caja_es_valido_una_vez_cerrado_el_turno(db_session: AsyncSession) -> None:
+    from gastroerp.application.cash.dto import CloseCashSessionInput
+
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    register = await make_cash_register(db_session, company, location)
+    actor = await _admin_context(db_session, company, location)
+
+    cash_session = await use_cases.open_cash_session(
+        db_session, actor, OpenCashSessionInput(cash_register_id=register.id, fondo_inicial=Decimal("0"))
+    )
+    await use_cases.close_cash_session(
+        db_session, actor, cash_session.id, CloseCashSessionInput(efectivo_contado=Decimal("0"))
+    )
+
+    deactivated = await use_cases.deactivate_cash_register(db_session, actor, register.id)
+    assert deactivated.activo is False
 
 
 @pytest.mark.asyncio

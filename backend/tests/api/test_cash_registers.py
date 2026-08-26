@@ -135,6 +135,27 @@ async def test_desactivar_y_reactivar_caja(client: AsyncClient, db_session: Asyn
 
 
 @pytest.mark.asyncio
+async def test_desactivar_caja_con_turno_abierto_da_422(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """§F.1b (v1.3): no se puede desactivar una caja con un turno abierto."""
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    register = await make_cash_register(db_session, company, location)
+    admin, _ = await _admin(db_session, company, location)
+    headers = auth_header_for(admin)
+
+    await client.post(
+        "/api/v1/cash-sessions",
+        json={"cash_register_id": str(register.id), "fondo_inicial": "0"},
+        headers=headers,
+    )
+
+    response = await client.post(f"/api/v1/cash-registers/{register.id}/deactivate", headers=headers)
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
 async def test_abrir_turno_en_caja_recien_creada_de_punta_a_punta(
     client: AsyncClient, db_session: AsyncSession
 ) -> None:

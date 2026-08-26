@@ -1,9 +1,11 @@
 """
-Casos de uso de Caja — 08_MODULE_03_CAJA_SPEC.md §D, §E, §F. Incremento 1 del
-Módulo 03: `cash_registers` + `cash_sessions` + `cash_movements` (apertura y
-cierre de turno con concurrencia protegida, movimientos manuales). Sin
-`payments` todavía (Incremento 2) — `efectivo_esperado` se calcula solo con
-fondo inicial + movimientos manuales.
+Casos de uso de Caja — 08_MODULE_03_CAJA_SPEC.md §D, §E, §F.
+`cash_registers` + `cash_sessions` + `cash_movements` (apertura y cierre de
+turno con concurrencia protegida, movimientos manuales). `close_cash_session`
+incluye los pagos en efectivo del turno en `efectivo_esperado` desde que
+`payments` existe (§D, §F.7) — ver `application/cash/payments.py` para el
+registro de pagos en sí, que vive en un archivo separado (mismo patrón que
+`application/products/variants.py` junto a `use_cases.py`).
 
 Concurrencia (§D: "no puede haber dos cash_sessions en estado=abierta para
 la misma cash_register_id simultáneamente"): a diferencia de la apertura de
@@ -45,7 +47,8 @@ from gastroerp.domain.cash.calculations import (
     calculate_diferencia,
     calculate_efectivo_esperado,
 )
-from gastroerp.domain.cash.models import CashMovement, CashRegister, CashSession
+from gastroerp.domain.cash.models import CashMovement, CashRegister, CashSession, Payment
+from gastroerp.domain.payment_methods.models import PaymentMethod
 from gastroerp.domain.errors import ConflictError, ValidationError
 
 
@@ -118,6 +121,23 @@ async def _sum_movements(
     return (await session.execute(stmt)).scalar_one()
 
 
+async def _sum_cash_payments(session: AsyncSession, cash_session_id: uuid.UUID) -> Decimal:
+    """Pagos en efectivo (no anulados) registrados en este turno (§D, §F.7)
+    — un `payments.anulado = true` no cuenta, mismo criterio que
+    `application/cash/payments.py::_saldo_pendiente`."""
+    stmt = (
+        select(func.coalesce(func.sum(Payment.monto), 0))
+        .select_from(Payment)
+        .join(PaymentMethod, PaymentMethod.id == Payment.payment_method_id)
+        .where(
+            Payment.cash_session_id == cash_session_id,
+            Payment.anulado.is_(False),
+            PaymentMethod.tipo == "efectivo",
+        )
+    )
+    return (await session.execute(stmt)).scalar_one()
+
+
 async def close_cash_session(
     session: AsyncSession,
     actor: AuthContext,
@@ -130,10 +150,12 @@ async def close_cash_session(
     if data.efectivo_contado < 0:
         raise ValidationError("El efectivo contado no puede ser negativo")
 
+    pagos_efectivo = await _sum_cash_payments(session, cash_session.id)
     ingresos = await _sum_movements(session, cash_session.id, ("ingreso",))
     egresos_y_retiros = await _sum_movements(session, cash_session.id, ("egreso", "retiro"))
     efectivo_esperado = calculate_efectivo_esperado(
         fondo_inicial=cash_session.fondo_inicial,
+        pagos_efectivo=pagos_efectivo,
         ingresos=ingresos,
         egresos_y_retiros=egresos_y_retiros,
     )
@@ -350,7 +372,21 @@ async def update_cash_register(
 async def deactivate_cash_register(
     session: AsyncSession, actor: AuthContext, register_id: uuid.UUID, ip: str | None = None
 ) -> CashRegister:
+    """§F.1b (gap real encontrado al cerrar el CRUD de cash_registers): no
+    se puede desactivar una caja con un turno abierto — mismo patrón que
+    `application/kitchen_stations/use_cases.py::update_kitchen_station`
+    ("no desactivar una estación con productos activos asignados")."""
     register = await get_cash_register_in_scope(session, actor, register_id)
+
+    open_session_stmt = select(CashSession.id).where(
+        CashSession.cash_register_id == register.id, CashSession.estado == "abierta"
+    )
+    has_open_session = (await session.execute(open_session_stmt)).scalar_one_or_none() is not None
+    if has_open_session:
+        raise ValidationError(
+            "Esta caja tiene un turno abierto, ciérrelo antes de desactivarla"
+        )
+
     register.activo = False
     await write_cash_audit(
         session,

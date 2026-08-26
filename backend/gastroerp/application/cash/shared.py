@@ -9,6 +9,7 @@ from gastroerp.domain.audit.models import AuditLog
 from gastroerp.domain.cash.models import CashRegister, CashSession
 from gastroerp.domain.errors import ForbiddenError, NotFoundError
 from gastroerp.domain.locations.models import Location
+from gastroerp.domain.orders.models import Order
 
 
 async def get_location_in_scope(
@@ -56,6 +57,17 @@ async def get_cash_session_or_404(
     if not actor.can_access_location(register.location_id):
         raise ForbiddenError("No tiene acceso a este local")
     return cash_session
+
+
+async def get_order_or_404(session: AsyncSession, actor: AuthContext, order_id: uuid.UUID) -> Order:
+    """Mismo criterio que `application/orders/shared.py::get_order_or_404`
+    (copia local, mismo patrón de duplicación deliberada del módulo)."""
+    order = await session.get(Order, order_id)
+    if order is None or order.company_id != actor.company_id:
+        raise NotFoundError("Orden no encontrada")
+    if not actor.can_access_location(order.location_id):
+        raise ForbiddenError("No tiene acceso a este local")
+    return order
 
 
 async def write_cash_audit(

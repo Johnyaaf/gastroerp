@@ -30,3 +30,14 @@ class CreateCashRegisterInput:
 @dataclass(frozen=True)
 class UpdateCashRegisterInput:
     nombre: str | None = None
+
+
+@dataclass(frozen=True)
+class RegisterPaymentInput:
+    cash_session_id: uuid.UUID
+    payment_method_id: uuid.UUID
+    monto_recibido: Decimal
+    pos_terminal_id: uuid.UUID | None = None
+    numero_operacion: str | None = None
+    codigo_autorizacion: str | None = None
+    referencia_transferencia: str | None = None

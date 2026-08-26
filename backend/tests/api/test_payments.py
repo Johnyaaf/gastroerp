@@ -1,0 +1,263 @@
+"""
+Tests de contrato HTTP de pagos y cierre de orden (08_MODULE_03_CAJA_SPEC.md
+§H, §J). Mismo patrón que `tests/api/test_orders.py`/`test_cash_sessions.py`.
+"""
+
+import uuid
+from decimal import Decimal
+
+import pytest
+from httpx import AsyncClient
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from tests.conftest import (
+    auth_header_for,
+    make_cash_register,
+    make_category,
+    make_company,
+    make_location,
+    make_payment_method,
+    make_product,
+    make_user,
+    seed_company,
+)
+
+
+async def _admin(db_session, company, location):
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    return admin
+
+
+async def _servida_order_with_open_session_via_http(
+    client: AsyncClient,
+    db_session: AsyncSession,
+    *,
+    precio_venta: Decimal = Decimal("10000"),
+    tipo_medio: str = "efectivo",
+) -> dict:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category, precio_venta=precio_venta)
+    register = await make_cash_register(db_session, company, location)
+    payment_method = await make_payment_method(db_session, company, tipo=tipo_medio)
+    admin = await _admin(db_session, company, location)
+    headers = auth_header_for(admin)
+
+    order_response = await client.post(
+        "/api/v1/orders",
+        json={
+            "client_request_id": str(uuid.uuid4()),
+            "location_id": str(location.id),
+            "tipo": "mostrador",
+            "items": [
+                {"client_request_id": str(uuid.uuid4()), "product_id": str(product.id), "cantidad": "1"}
+            ],
+        },
+        headers=headers,
+    )
+    order = order_response.json()
+    item_id = order["items"][0]["id"]
+    await client.post(f"/api/v1/orders/{order['id']}/items/{item_id}/send-to-kitchen", headers=headers)
+    await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "en_preparacion"},
+        headers=headers,
+    )
+    await client.patch(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/kitchen-status",
+        json={"estado": "listo"},
+        headers=headers,
+    )
+    await client.post(f"/api/v1/orders/{order['id']}/items/{item_id}/deliver", headers=headers)
+
+    session_response = await client.post(
+        "/api/v1/cash-sessions",
+        json={"cash_register_id": str(register.id), "fondo_inicial": "0"},
+        headers=headers,
+    )
+    cash_session = session_response.json()
+
+    return {
+        "headers": headers,
+        "order_id": order["id"],
+        "cash_session_id": cash_session["id"],
+        "payment_method_id": str(payment_method.id),
+    }
+
+
+@pytest.mark.asyncio
+async def test_registrar_pago_devuelve_201_con_monto_y_vuelto(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    ctx = await _servida_order_with_open_session_via_http(client, db_session, precio_venta=Decimal("10000"))
+
+    response = await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments",
+        json={
+            "cash_session_id": ctx["cash_session_id"],
+            "payment_method_id": ctx["payment_method_id"],
+            "monto_recibido": "15000",
+        },
+        headers=ctx["headers"],
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["monto"] == "10000.00"
+    assert body["monto_recibido"] == "15000.00"
+    assert body["vuelto"] == "5000.00"
+    assert body["anulado"] is False
+
+
+@pytest.mark.asyncio
+async def test_registrar_pago_sin_turno_abierto_da_422(client: AsyncClient, db_session: AsyncSession) -> None:
+    ctx = await _servida_order_with_open_session_via_http(client, db_session, precio_venta=Decimal("10000"))
+    await client.post(
+        f"/api/v1/cash-sessions/{ctx['cash_session_id']}/close",
+        json={"efectivo_contado": "0"},
+        headers=ctx["headers"],
+    )
+
+    response = await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments",
+        json={
+            "cash_session_id": ctx["cash_session_id"],
+            "payment_method_id": ctx["payment_method_id"],
+            "monto_recibido": "10000",
+        },
+        headers=ctx["headers"],
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_registrar_pago_que_excede_saldo_en_medio_no_efectivo_da_422(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    ctx = await _servida_order_with_open_session_via_http(
+        client, db_session, precio_venta=Decimal("10000"), tipo_medio="tarjeta"
+    )
+
+    response = await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments",
+        json={
+            "cash_session_id": ctx["cash_session_id"],
+            "payment_method_id": ctx["payment_method_id"],
+            "monto_recibido": "15000",
+        },
+        headers=ctx["headers"],
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_registrar_pago_con_monto_recibido_negativo_da_422_de_pydantic(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    ctx = await _servida_order_with_open_session_via_http(client, db_session, precio_venta=Decimal("10000"))
+
+    response = await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments",
+        json={
+            "cash_session_id": ctx["cash_session_id"],
+            "payment_method_id": ctx["payment_method_id"],
+            "monto_recibido": "-1",
+        },
+        headers=ctx["headers"],
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_cerrar_orden_con_cuadre_exacto_devuelve_200(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    ctx = await _servida_order_with_open_session_via_http(client, db_session, precio_venta=Decimal("10000"))
+    await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments",
+        json={
+            "cash_session_id": ctx["cash_session_id"],
+            "payment_method_id": ctx["payment_method_id"],
+            "monto_recibido": "10000",
+        },
+        headers=ctx["headers"],
+    )
+
+    response = await client.post(f"/api/v1/orders/{ctx['order_id']}/close", headers=ctx["headers"])
+    assert response.status_code == 200
+    assert response.json()["estado_servicio"] == "cerrada"
+
+
+@pytest.mark.asyncio
+async def test_cerrar_orden_sin_pagos_da_422_con_saldo_pendiente(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    ctx = await _servida_order_with_open_session_via_http(client, db_session, precio_venta=Decimal("10000"))
+
+    response = await client.post(f"/api/v1/orders/{ctx['order_id']}/close", headers=ctx["headers"])
+    assert response.status_code == 422
+    assert "10000" in response.json()["detail"]
+
+
+@pytest.mark.asyncio
+async def test_cerrar_orden_dos_veces_da_409(client: AsyncClient, db_session: AsyncSession) -> None:
+    ctx = await _servida_order_with_open_session_via_http(client, db_session, precio_venta=Decimal("10000"))
+    await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments",
+        json={
+            "cash_session_id": ctx["cash_session_id"],
+            "payment_method_id": ctx["payment_method_id"],
+            "monto_recibido": "10000",
+        },
+        headers=ctx["headers"],
+    )
+    first_close = await client.post(f"/api/v1/orders/{ctx['order_id']}/close", headers=ctx["headers"])
+    assert first_close.status_code == 200
+
+    second_close = await client.post(f"/api/v1/orders/{ctx['order_id']}/close", headers=ctx["headers"])
+    assert second_close.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_cobrar_una_orden_no_servida_da_422(client: AsyncClient, db_session: AsyncSession) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category, precio_venta=Decimal("10000"))
+    register = await make_cash_register(db_session, company, location)
+    payment_method = await make_payment_method(db_session, company)
+    admin = await _admin(db_session, company, location)
+    headers = auth_header_for(admin)
+
+    order_response = await client.post(
+        "/api/v1/orders",
+        json={
+            "client_request_id": str(uuid.uuid4()),
+            "location_id": str(location.id),
+            "tipo": "mostrador",
+            "items": [
+                {"client_request_id": str(uuid.uuid4()), "product_id": str(product.id), "cantidad": "1"}
+            ],
+        },
+        headers=headers,
+    )
+    order_id = order_response.json()["id"]
+    session_response = await client.post(
+        "/api/v1/cash-sessions",
+        json={"cash_register_id": str(register.id), "fondo_inicial": "0"},
+        headers=headers,
+    )
+    cash_session_id = session_response.json()["id"]
+
+    response = await client.post(
+        f"/api/v1/orders/{order_id}/payments",
+        json={
+            "cash_session_id": cash_session_id,
+            "payment_method_id": str(payment_method.id),
+            "monto_recibido": "10000",
+        },
+        headers=headers,
+    )
+    assert response.status_code == 422
