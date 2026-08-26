@@ -1,6 +1,6 @@
 # GastroERP — Módulo 03: Caja / Cobros / Cierre (Backend)
 
-**Versión:** 1.2 — CRUD de cash_registers agregado (gap real post-Incremento 1), 10 permisos
+**Versión:** 1.3 — guard de desactivacion con turno abierto agregado
 **Depende de:** `AUDITORIA_MODULO_03_CAJA.md` v0.3 (cerrada, D1-D8
 resueltas), `06_MODULE_02_SPEC.md` v1.5, `02_ARCHITECTURE.md`,
 `03_DATABASE.md`.
@@ -135,6 +135,14 @@ anular un pago de una orden cerrada ya es una acción restringida (§G).
 1. **Turno obligatorio (D2):** ningún pago se registra sin
    `cash_session_id` de una sesión en `estado = abierta`. Verificado en la
    misma transacción del pago.
+1b. **Guard de desactivación (nuevo, gap real encontrado al cerrar el
+   CRUD de `cash_registers`):** no se puede desactivar una
+   `cash_register` que tiene una `cash_session` en `estado = abierta` —
+   mismo patrón ya existente para `kitchen_stations`
+   (`04_MODULE_01_SPEC.md §D.11`, "no desactivar una estación con
+   productos activos sin reubicarlos primero"). Sin este guard, quedaría
+   una caja inactiva con un turno abierto colgando, justo antes de que
+   este módulo agregue pagos reales sobre esos turnos.
 2. **Cuadre exacto para cerrar (D4):** `orders.close` recalcula
    `SUM(payments.monto)` bajo `SELECT FOR UPDATE` y rechaza (422) si no
    coincide exacto con `orders.total`.
