@@ -1,6 +1,6 @@
 # GastroERP — Módulo 03: Caja / Cobros / Cierre (Backend)
 
-**Versión:** 1.3 — guard de desactivacion con turno abierto agregado
+**Versión:** 1.4 — cancel_order bloqueado por pagos activos (opcion a elegida)
 **Depende de:** `AUDITORIA_MODULO_03_CAJA.md` v0.3 (cerrada, D1-D8
 resueltas), `06_MODULE_02_SPEC.md` v1.5, `02_ARCHITECTURE.md`,
 `03_DATABASE.md`.
@@ -165,6 +165,17 @@ anular un pago de una orden cerrada ya es una acción restringida (§G).
    cierre que un cajero o garzón ya había completado. Nunca queda una
    orden `cerrada` con un cuadre falso, y nunca la reabre nadie por debajo
    de ADMIN.
+5b. **Anulación de orden completa bloqueada por pagos activos (nuevo, gap
+   real encontrado al cerrar el Incremento 2, decisión tomada):**
+   `cancel_order` (Módulo 02) debe **rechazar** la anulación (409/422) si
+   la orden tiene algún `payment` en `anulado = false`. A diferencia de
+   los `order_items` pendientes (que sí se cancelan en cascada al anular
+   la orden, decisión ya cerrada del Módulo 02), un pago es dinero real —
+   no se anula automáticamente como efecto secundario de otra acción. El
+   camino correcto es: anular los pagos activos primero (§F.5), y recién
+   entonces anular la orden. Esto es una modificación puntual a
+   `cancel_order`, ya existente en el Módulo 02 — no se reabre ningún
+   otro comportamiento de esa función.
 6. **Propina y descuento (D6):** se capturan como parte del flujo de
    cobro, a nivel de orden (`orders.propina_total`/`descuento_total`) —
    **decisión de implementación pendiente, no de negocio:** si se editan
