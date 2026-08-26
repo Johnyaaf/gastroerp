@@ -1,7 +1,14 @@
 """
 Endpoints de Caja (08_MODULE_03_CAJA_SPEC.md §H). Incremento 1 del Módulo 03:
-apertura/cierre de turno, movimientos manuales. Sin `payments` todavía
-(Incremento 2).
+apertura/cierre de turno, movimientos manuales. El registro de pagos en sí
+vive en `api/v1/payments.py` (Incremento 2, sobre el recurso orden).
+
+`GET /{id}/payments` y `GET /{id}/movements` (gap real cerrado antes del
+frontend de Caja, ver 08_MODULE_03_CAJA_SPEC.md §H): listas planas
+paginadas para que el frontend arme el desglose de arqueo (por medio de
+pago, propinas separadas) antes/durante el cierre del turno — no modifican
+el contrato ya testeado de `POST /{id}/close`, son callables en cualquier
+momento del ciclo de vida del turno.
 """
 
 import uuid
@@ -13,6 +20,7 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from gastroerp.api.v1.orders import PaymentResponse
 from gastroerp.api.v1.pagination import Page, PaginationParams, pagination_params
 from gastroerp.application.auth.context import AuthContext
 from gastroerp.application.cash import use_cases
@@ -142,6 +150,32 @@ async def get_cash_session(
 ) -> CashSessionResponse:
     cash_session = await use_cases.get_cash_session(session, auth, cash_session_id)
     return CashSessionResponse.from_model(cash_session)
+
+
+@router.get("/{cash_session_id}/payments", response_model=Page[PaymentResponse])
+async def list_cash_session_payments(
+    cash_session_id: uuid.UUID,
+    auth: AuthContext = Depends(require_permission("cash_sessions.view")),
+    pagination: PaginationParams = Depends(pagination_params),
+    session: AsyncSession = Depends(get_db_session),
+) -> Page[PaymentResponse]:
+    payments, total = await use_cases.list_payments_for_cash_session(
+        session, auth, cash_session_id, limit=pagination.limit, offset=pagination.offset
+    )
+    return Page(items=[PaymentResponse.from_model(p) for p in payments], total=total)
+
+
+@router.get("/{cash_session_id}/movements", response_model=Page[CashMovementResponse])
+async def list_cash_session_movements(
+    cash_session_id: uuid.UUID,
+    auth: AuthContext = Depends(require_permission("cash_sessions.view")),
+    pagination: PaginationParams = Depends(pagination_params),
+    session: AsyncSession = Depends(get_db_session),
+) -> Page[CashMovementResponse]:
+    movements, total = await use_cases.list_movements_for_cash_session(
+        session, auth, cash_session_id, limit=pagination.limit, offset=pagination.offset
+    )
+    return Page(items=[CashMovementResponse.from_model(m) for m in movements], total=total)
 
 
 @router.post("/{cash_session_id}/close", response_model=CashSessionResponse)

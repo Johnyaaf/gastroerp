@@ -5,6 +5,14 @@ Registrar un pago contra una orden `servida` (vuelto calculado server-side,
 pago (`void_payment`, Incremento 3, §F.5) — con reversión automática
 `cerrada -> servida` cuando corresponde.
 
+`propina` (§F.4b, gap real cerrado antes del frontend de Caja): campo
+independiente en `payments`, nunca participa de `monto`/`vuelto`/saldo
+pendiente/cuadre de la orden ni del arqueo de caja (`efectivo_esperado`
+sigue sumando solo `payments.monto` en efectivo — decisión explícita del
+Product Owner: la propina no es responsabilidad del cajón). Se recalcula
+`orders.propina_total` en `register_payment`/`void_payment`, mismo patrón
+que `_recalculate_total` de Módulo 02.
+
 Concurrencia: las tres operaciones toman `SELECT ... FOR UPDATE` sobre la
 fila de la orden ANTES de decidir — mismo principio ya usado en
 `application/orders/use_cases.py` (`_recalculate_total`, `add_item`, y
@@ -54,6 +62,18 @@ async def _saldo_pendiente(session: AsyncSession, order: Order) -> Decimal:
     return calculate_saldo_pendiente(total=order.total, total_pagado=total_pagado)
 
 
+async def _recalculate_propina_total(session: AsyncSession, order: Order) -> None:
+    """§F.4b: `orders.propina_total` es la sumatoria de `payments.propina`
+    de los pagos activos (`anulado = false`) de la orden — mismo patrón de
+    "recalcular sobre la fila ya bloqueada" que `_recalculate_total` usa en
+    Módulo 02 para `orders.total`. Se llama tras insertar o anular un pago;
+    nunca participa del cuadre (`_saldo_pendiente` sigue sin tocarla)."""
+    stmt = select(func.coalesce(func.sum(Payment.propina), 0)).where(
+        Payment.order_id == order.id, Payment.anulado.is_(False)
+    )
+    order.propina_total = (await session.execute(stmt)).scalar_one()
+
+
 async def register_payment(
     session: AsyncSession,
     actor: AuthContext,
@@ -89,6 +109,8 @@ async def register_payment(
 
     if data.monto_recibido <= 0:
         raise ValidationError("El monto recibido debe ser mayor a 0")
+    if data.propina < 0:
+        raise ValidationError("La propina no puede ser negativa")
 
     saldo_pendiente = await _saldo_pendiente(session, locked_order)
     if saldo_pendiente <= 0:
@@ -116,6 +138,7 @@ async def register_payment(
         monto=monto,
         monto_recibido=data.monto_recibido,
         vuelto=vuelto,
+        propina=data.propina,
         numero_operacion=data.numero_operacion,
         codigo_autorizacion=data.codigo_autorizacion,
         referencia_transferencia=data.referencia_transferencia,
@@ -123,6 +146,8 @@ async def register_payment(
     )
     session.add(payment)
     await session.flush()
+
+    await _recalculate_propina_total(session, locked_order)
 
     # ocupada -> en_pago al registrar el PRIMER pago (§E). UPDATE
     # condicional idempotente: en pagos parciales posteriores el WHERE ya
@@ -241,6 +266,8 @@ async def void_payment(
 
     if order_was_cerrada:
         locked_order.estado_servicio = "servida"
+
+    await _recalculate_propina_total(session, locked_order)
 
     await write_cash_audit(
         session,

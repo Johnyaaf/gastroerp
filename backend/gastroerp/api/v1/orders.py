@@ -177,6 +177,7 @@ class PaymentResponse(BaseModel):
     monto: Decimal
     monto_recibido: Decimal | None
     vuelto: Decimal | None
+    propina: Decimal
     numero_operacion: str | None
     codigo_autorizacion: str | None
     referencia_transferencia: str | None
@@ -200,6 +201,7 @@ class PaymentResponse(BaseModel):
             monto=payment.monto,
             monto_recibido=payment.monto_recibido,
             vuelto=payment.vuelto,
+            propina=payment.propina,
             numero_operacion=payment.numero_operacion,
             codigo_autorizacion=payment.codigo_autorizacion,
             referencia_transferencia=payment.referencia_transferencia,

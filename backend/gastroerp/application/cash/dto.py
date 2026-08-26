@@ -41,6 +41,9 @@ class RegisterPaymentInput:
     numero_operacion: str | None = None
     codigo_autorizacion: str | None = None
     referencia_transferencia: str | None = None
+    # Independiente de monto_recibido/monto/vuelto (08_MODULE_03_CAJA_SPEC.md
+    # §F.4b) — nunca participa del cuadre de la orden ni del arqueo de caja.
+    propina: Decimal = Decimal("0")
 
 
 @dataclass(frozen=True)

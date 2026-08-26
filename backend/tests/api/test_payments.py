@@ -505,6 +505,137 @@ async def test_void_payment_ya_anulado_da_422(client: AsyncClient, db_session: A
     assert second_void.status_code == 422
 
 
+# --------------------------------------------------------------------------
+# Propina (gap real cerrado antes del frontend de Caja, 08_MODULE_03_CAJA_SPEC.md
+# §F.4b): la API de creación de pago acepta `propina`, independiente del
+# monto de venta usado para cuadrar la orden.
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_registrar_pago_con_propina_devuelve_propina_en_response(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    ctx = await _servida_order_with_open_session_via_http(client, db_session, precio_venta=Decimal("10000"))
+
+    response = await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments",
+        json={
+            "cash_session_id": ctx["cash_session_id"],
+            "payment_method_id": ctx["payment_method_id"],
+            "monto_recibido": "15000",
+            "propina": "1000",
+        },
+        headers=ctx["headers"],
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert body["monto"] == "10000.00"
+    assert body["monto_recibido"] == "15000.00"
+    assert body["vuelto"] == "5000.00"
+    assert body["propina"] == "1000.00"
+
+
+@pytest.mark.asyncio
+async def test_registrar_pago_sin_propina_devuelve_propina_cero(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    ctx = await _servida_order_with_open_session_via_http(client, db_session, precio_venta=Decimal("10000"))
+
+    response = await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments",
+        json={
+            "cash_session_id": ctx["cash_session_id"],
+            "payment_method_id": ctx["payment_method_id"],
+            "monto_recibido": "10000",
+        },
+        headers=ctx["headers"],
+    )
+
+    assert response.status_code == 201
+    assert response.json()["propina"] == "0.00"
+
+
+@pytest.mark.asyncio
+async def test_registrar_pago_con_propina_negativa_da_422(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    ctx = await _servida_order_with_open_session_via_http(client, db_session, precio_venta=Decimal("10000"))
+
+    response = await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments",
+        json={
+            "cash_session_id": ctx["cash_session_id"],
+            "payment_method_id": ctx["payment_method_id"],
+            "monto_recibido": "10000",
+            "propina": "-1",
+        },
+        headers=ctx["headers"],
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_orden_propina_total_refleja_suma_de_pagos_con_propina(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    ctx = await _servida_order_with_open_session_via_http(client, db_session, precio_venta=Decimal("10000"))
+
+    await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments",
+        json={
+            "cash_session_id": ctx["cash_session_id"],
+            "payment_method_id": ctx["payment_method_id"],
+            "monto_recibido": "4000",
+            "propina": "500",
+        },
+        headers=ctx["headers"],
+    )
+    await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments",
+        json={
+            "cash_session_id": ctx["cash_session_id"],
+            "payment_method_id": ctx["payment_method_id"],
+            "monto_recibido": "6000",
+            "propina": "300",
+        },
+        headers=ctx["headers"],
+    )
+
+    order_response = await client.get(f"/api/v1/orders/{ctx['order_id']}", headers=ctx["headers"])
+    body = order_response.json()
+    assert body["propina_total"] == "800.00"
+    assert body["total"] == "10000.00"
+
+
+@pytest.mark.asyncio
+async def test_pago_con_propina_de_otra_empresa_no_es_visible(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Aislamiento multi-tenant de propina: mismo criterio que cualquier
+    otro dato de `payments` — una orden (y sus pagos/propinas) de la
+    Empresa A nunca es visible para un usuario de la Empresa B."""
+    ctx = await _servida_order_with_open_session_via_http(client, db_session, precio_venta=Decimal("10000"))
+    await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments",
+        json={
+            "cash_session_id": ctx["cash_session_id"],
+            "payment_method_id": ctx["payment_method_id"],
+            "monto_recibido": "10000",
+            "propina": "1000",
+        },
+        headers=ctx["headers"],
+    )
+
+    company_b = await make_company(db_session, razon_social="Empresa B")
+    location_b = await make_location(db_session, company_b)
+    admin_b = await _admin(db_session, company_b, location_b)
+
+    response = await client.get(f"/api/v1/orders/{ctx['order_id']}", headers=auth_header_for(admin_b))
+    assert response.status_code == 404
+
+
 @pytest.mark.asyncio
 async def test_void_payment_inexistente_da_404(client: AsyncClient, db_session: AsyncSession) -> None:
     ctx = await _servida_order_with_open_session_via_http(client, db_session, precio_venta=Decimal("10000"))

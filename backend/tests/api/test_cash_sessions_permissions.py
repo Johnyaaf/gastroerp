@@ -158,6 +158,63 @@ async def test_cash_sessions_view_permisos_por_rol(
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "role_code,expected_status",
+    [("ADMIN", 200), ("GERENTE", 200), ("CAJERO", 200), ("GARZON", 200), ("COCINA", 403), ("BODEGA", 403)],
+)
+async def test_cash_sessions_list_payments_permisos_por_rol(
+    client: AsyncClient, db_session: AsyncSession, role_code: str, expected_status: int
+) -> None:
+    """§H (gap real cerrado antes del frontend de Caja): el desglose de
+    pagos del turno usa el mismo permiso `cash_sessions.view` que el resto
+    de las consultas de turno, no uno nuevo."""
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    register = await make_cash_register(db_session, company, location)
+    admin, roles = await _admin(db_session, company, location)
+    actor_user, _ = await make_user(db_session, company, roles[role_code], [location])
+
+    open_response = await client.post(
+        "/api/v1/cash-sessions",
+        json={"cash_register_id": str(register.id), "fondo_inicial": "0"},
+        headers=auth_header_for(admin),
+    )
+    session_id = open_response.json()["id"]
+
+    response = await client.get(
+        f"/api/v1/cash-sessions/{session_id}/payments", headers=auth_header_for(actor_user)
+    )
+    assert response.status_code == expected_status
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "role_code,expected_status",
+    [("ADMIN", 200), ("GERENTE", 200), ("CAJERO", 200), ("GARZON", 200), ("COCINA", 403), ("BODEGA", 403)],
+)
+async def test_cash_sessions_list_movements_permisos_por_rol(
+    client: AsyncClient, db_session: AsyncSession, role_code: str, expected_status: int
+) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    register = await make_cash_register(db_session, company, location)
+    admin, roles = await _admin(db_session, company, location)
+    actor_user, _ = await make_user(db_session, company, roles[role_code], [location])
+
+    open_response = await client.post(
+        "/api/v1/cash-sessions",
+        json={"cash_register_id": str(register.id), "fondo_inicial": "0"},
+        headers=auth_header_for(admin),
+    )
+    session_id = open_response.json()["id"]
+
+    response = await client.get(
+        f"/api/v1/cash-sessions/{session_id}/movements", headers=auth_header_for(actor_user)
+    )
+    assert response.status_code == expected_status
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "role_code,expected_status",
     [("ADMIN", 201), ("GERENTE", 201), ("CAJERO", 201), ("GARZON", 403), ("COCINA", 403), ("BODEGA", 403)],
 )
 async def test_cash_sessions_manage_movements_permisos_por_rol(

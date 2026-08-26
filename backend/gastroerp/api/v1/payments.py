@@ -35,6 +35,8 @@ class PaymentCreateRequest(BaseModel):
     numero_operacion: str | None = None
     codigo_autorizacion: str | None = None
     referencia_transferencia: str | None = None
+    # §F.4b: independiente de monto_recibido — nunca participa del cuadre.
+    propina: Decimal = Field(ge=0, default=Decimal("0"))
 
 
 class PaymentVoidRequest(BaseModel):
@@ -64,6 +66,7 @@ async def register_payment(
         numero_operacion=payload.numero_operacion,
         codigo_autorizacion=payload.codigo_autorizacion,
         referencia_transferencia=payload.referencia_transferencia,
+        propina=payload.propina,
     )
     payment = await payment_use_cases.register_payment(
         session, auth, order_id, data, ip=_client_ip(request)

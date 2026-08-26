@@ -238,6 +238,62 @@ async def get_cash_session(
     return await get_cash_session_or_404(session, actor, cash_session_id)
 
 
+async def list_payments_for_cash_session(
+    session: AsyncSession,
+    actor: AuthContext,
+    cash_session_id: uuid.UUID,
+    *,
+    limit: int,
+    offset: int,
+) -> tuple[list[Payment], int]:
+    """§H (gap real cerrado antes del frontend de Caja): lista plana de los
+    pagos del turno — el desglose por medio de pago/propinas se agrega en el
+    cliente (mismo criterio ya usado en el POS de Módulo 02), no se inventa
+    un DTO de resumen server-side nuevo."""
+    await get_cash_session_or_404(session, actor, cash_session_id)
+
+    filters = [Payment.cash_session_id == cash_session_id]
+    total = (
+        await session.execute(select(func.count()).select_from(Payment).where(*filters))
+    ).scalar_one()
+    stmt = (
+        select(Payment)
+        .where(*filters)
+        .order_by(Payment.created_at)
+        .limit(limit)
+        .offset(offset)
+    )
+    payments = list((await session.execute(stmt)).scalars().all())
+    return payments, total
+
+
+async def list_movements_for_cash_session(
+    session: AsyncSession,
+    actor: AuthContext,
+    cash_session_id: uuid.UUID,
+    *,
+    limit: int,
+    offset: int,
+) -> tuple[list[CashMovement], int]:
+    """§H: lista plana de los movimientos manuales del turno (ingreso/egreso/
+    retiro) — no existía ningún GET para esto antes de este incremento."""
+    await get_cash_session_or_404(session, actor, cash_session_id)
+
+    filters = [CashMovement.cash_session_id == cash_session_id]
+    total = (
+        await session.execute(select(func.count()).select_from(CashMovement).where(*filters))
+    ).scalar_one()
+    stmt = (
+        select(CashMovement)
+        .where(*filters)
+        .order_by(CashMovement.created_at)
+        .limit(limit)
+        .offset(offset)
+    )
+    movements = list((await session.execute(stmt)).scalars().all())
+    return movements, total
+
+
 async def list_cash_sessions(
     session: AsyncSession,
     actor: AuthContext,

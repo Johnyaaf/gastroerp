@@ -721,6 +721,176 @@ async def test_void_payment_inexistente_da_404(db_session: AsyncSession) -> None
         )
 
 
+# --------------------------------------------------------------------------
+# Propina (gap real cerrado antes del frontend de Caja, 08_MODULE_03_CAJA_SPEC.md
+# §F.4b): campo independiente de monto/monto_recibido/vuelto, nunca participa
+# del cuadre de la orden ni del arqueo de caja (`efectivo_esperado`).
+# `orders.propina_total` se recalcula sobre los pagos activos del turno.
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_registrar_pago_sin_propina_queda_en_cero(db_session: AsyncSession) -> None:
+    ctx = await _servida_order_with_open_session(db_session, precio_venta=Decimal("10000"))
+
+    payment = await payment_use_cases.register_payment(
+        db_session,
+        ctx["actor"],
+        ctx["order"].id,
+        RegisterPaymentInput(
+            cash_session_id=ctx["cash_session"].id,
+            payment_method_id=ctx["payment_method"].id,
+            monto_recibido=Decimal("10000"),
+        ),
+    )
+    assert payment.propina == Decimal("0")
+    await db_session.refresh(ctx["order"])
+    assert ctx["order"].propina_total == Decimal("0")
+
+
+@pytest.mark.asyncio
+async def test_registrar_pago_con_propina_no_altera_monto_de_venta(db_session: AsyncSession) -> None:
+    """§1: la propina nunca debe confundirse con el monto de venta usado
+    para cuadrar la orden — `monto`/`monto_recibido`/`vuelto` quedan
+    exactamente iguales a como quedarían sin propina."""
+    ctx = await _servida_order_with_open_session(db_session, precio_venta=Decimal("10000"))
+
+    payment = await payment_use_cases.register_payment(
+        db_session,
+        ctx["actor"],
+        ctx["order"].id,
+        RegisterPaymentInput(
+            cash_session_id=ctx["cash_session"].id,
+            payment_method_id=ctx["payment_method"].id,
+            monto_recibido=Decimal("15000"),
+            propina=Decimal("1000"),
+        ),
+    )
+    assert payment.monto == Decimal("10000")
+    assert payment.monto_recibido == Decimal("15000")
+    assert payment.vuelto == Decimal("5000")
+    assert payment.propina == Decimal("1000")
+
+    await db_session.refresh(ctx["order"])
+    assert ctx["order"].total == Decimal("10000")
+    assert ctx["order"].propina_total == Decimal("1000")
+
+    closed = await payment_use_cases.close_order(db_session, ctx["actor"], ctx["order"].id)
+    assert closed.estado_servicio == "cerrada"
+
+
+@pytest.mark.asyncio
+async def test_propina_negativa_es_rechazada(db_session: AsyncSession) -> None:
+    ctx = await _servida_order_with_open_session(db_session, precio_venta=Decimal("10000"))
+
+    with pytest.raises(ValidationError):
+        await payment_use_cases.register_payment(
+            db_session,
+            ctx["actor"],
+            ctx["order"].id,
+            RegisterPaymentInput(
+                cash_session_id=ctx["cash_session"].id,
+                payment_method_id=ctx["payment_method"].id,
+                monto_recibido=Decimal("10000"),
+                propina=Decimal("-1"),
+            ),
+        )
+
+
+@pytest.mark.asyncio
+async def test_multiples_pagos_con_propina_suman_en_orders_propina_total(db_session: AsyncSession) -> None:
+    ctx = await _servida_order_with_open_session(db_session, precio_venta=Decimal("10000"))
+
+    await payment_use_cases.register_payment(
+        db_session,
+        ctx["actor"],
+        ctx["order"].id,
+        RegisterPaymentInput(
+            cash_session_id=ctx["cash_session"].id,
+            payment_method_id=ctx["payment_method"].id,
+            monto_recibido=Decimal("4000"),
+            propina=Decimal("500"),
+        ),
+    )
+    await payment_use_cases.register_payment(
+        db_session,
+        ctx["actor"],
+        ctx["order"].id,
+        RegisterPaymentInput(
+            cash_session_id=ctx["cash_session"].id,
+            payment_method_id=ctx["payment_method"].id,
+            monto_recibido=Decimal("6000"),
+            propina=Decimal("300"),
+        ),
+    )
+
+    await db_session.refresh(ctx["order"])
+    assert ctx["order"].propina_total == Decimal("800")
+    assert ctx["order"].total == Decimal("10000")
+
+
+@pytest.mark.asyncio
+async def test_void_payment_resta_propina_del_total_de_la_orden(db_session: AsyncSession) -> None:
+    ctx = await _servida_order_with_open_session(db_session, precio_venta=Decimal("10000"))
+
+    payment = await payment_use_cases.register_payment(
+        db_session,
+        ctx["actor"],
+        ctx["order"].id,
+        RegisterPaymentInput(
+            cash_session_id=ctx["cash_session"].id,
+            payment_method_id=ctx["payment_method"].id,
+            monto_recibido=Decimal("4000"),
+            propina=Decimal("500"),
+        ),
+    )
+    await db_session.refresh(ctx["order"])
+    assert ctx["order"].propina_total == Decimal("500")
+
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+    await payment_use_cases.void_payment(
+        db_session,
+        ctx["actor"],
+        ctx["order"].id,
+        payment.id,
+        VoidPaymentInput(cancellation_reason_id=reason.id),
+    )
+
+    await db_session.refresh(ctx["order"])
+    assert ctx["order"].propina_total == Decimal("0")
+
+
+@pytest.mark.asyncio
+async def test_propina_en_efectivo_no_participa_del_efectivo_esperado(db_session: AsyncSession) -> None:
+    """Decisión explícita del Product Owner (AskUserQuestion, este
+    incremento): la propina NO cuenta para el arqueo — `efectivo_esperado`
+    sigue sumando solo `payments.monto` en efectivo, nunca `payments.propina`."""
+    ctx = await _servida_order_with_open_session(db_session, precio_venta=Decimal("10000"))
+
+    await payment_use_cases.register_payment(
+        db_session,
+        ctx["actor"],
+        ctx["order"].id,
+        RegisterPaymentInput(
+            cash_session_id=ctx["cash_session"].id,
+            payment_method_id=ctx["payment_method"].id,
+            monto_recibido=Decimal("11000"),
+            propina=Decimal("1000"),
+        ),
+    )
+
+    closed_session = await cash_use_cases.close_cash_session(
+        db_session,
+        ctx["actor"],
+        ctx["cash_session"].id,
+        CloseCashSessionInput(efectivo_contado=Decimal("10000")),
+    )
+    # Si la propina hubiese entrado al arqueo, efectivo_esperado sería 11000.
+    assert closed_session.efectivo_esperado == Decimal("10000")
+    assert closed_session.diferencia == Decimal("0")
+
+
 @pytest.mark.asyncio
 async def test_void_payment_cajero_sin_permiso_es_rechazado(db_session: AsyncSession) -> None:
     ctx = await _servida_order_with_open_session(db_session, precio_venta=Decimal("10000"))

@@ -21,6 +21,17 @@ condición bajo concurrencia real sin ese campo.
 incluso para medios no efectivo (`monto_recibido = monto`, `vuelto = 0`,
 §F.4) — nunca los deja NULL en la práctica, la nulabilidad es solo
 defensiva/genérica de la columna.
+
+`payments.propina` (gap real cerrado antes del frontend de Caja, ver
+08_MODULE_03_CAJA_SPEC.md §F.4b): monto de propina de ESE pago,
+independiente de `monto`/`monto_recibido`/`vuelto` — nunca participa del
+cuadre de la orden (`SUM(payments.monto)` sigue exactamente igual) ni del
+arqueo de caja (`cash_sessions.efectivo_esperado` sigue sumando solo
+`payments.monto` en efectivo, decisión explícita del Product Owner: la
+propina no es responsabilidad del cajón). `orders.propina_total` es la
+sumatoria de `payments.propina` de los pagos activos (`anulado = false`)
+de esa orden, recalculada en cada alta/anulación de pago — mismo patrón
+que `orders.total` vía `_recalculate_total` en Módulo 02.
 """
 
 import uuid
@@ -133,6 +144,7 @@ class Payment(Base):
     monto: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     monto_recibido: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     vuelto: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    propina: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, default=0)
     numero_operacion: Mapped[str | None] = mapped_column(String(100), nullable=True)
     codigo_autorizacion: Mapped[str | None] = mapped_column(String(100), nullable=True)
     referencia_transferencia: Mapped[str | None] = mapped_column(String(100), nullable=True)

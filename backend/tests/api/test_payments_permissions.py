@@ -137,6 +137,42 @@ async def test_orders_close_permisos_por_rol(
     assert response.status_code == expected_status
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "role_code,expected_status",
+    [("ADMIN", 201), ("GERENTE", 201), ("CAJERO", 201), ("GARZON", 201), ("COCINA", 403), ("BODEGA", 403)],
+)
+async def test_payments_create_con_propina_mismos_permisos_por_rol(
+    client: AsyncClient, db_session: AsyncSession, role_code: str, expected_status: int
+) -> None:
+    """§F.4b: la propina viaja en la misma request de creación de pago — no
+    hay un permiso separado, `payments.create` sigue siendo el único chequeo."""
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category, precio_venta=Decimal("10000"))
+    register = await make_cash_register(db_session, company, location)
+    payment_method = await make_payment_method(db_session, company)
+    admin, roles = await _admin(db_session, company, location)
+    actor_user, _ = await make_user(db_session, company, roles[role_code], [location])
+
+    order_id, cash_session_id = await _servida_order_with_open_session(
+        client, db_session, auth_header_for(admin), location, product, register
+    )
+
+    response = await client.post(
+        f"/api/v1/orders/{order_id}/payments",
+        json={
+            "cash_session_id": cash_session_id,
+            "payment_method_id": str(payment_method.id),
+            "monto_recibido": "10000",
+            "propina": "500",
+        },
+        headers=auth_header_for(actor_user),
+    )
+    assert response.status_code == expected_status
+
+
 async def _get_first_cancellation_reason_id(client: AsyncClient, headers: dict) -> str:
     response = await client.get("/api/v1/cancellation-reasons", headers=headers)
     return response.json()[0]["id"]
