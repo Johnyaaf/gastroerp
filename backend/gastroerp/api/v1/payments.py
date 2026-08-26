@@ -1,10 +1,12 @@
 """
-Endpoints de pagos y cierre de orden (08_MODULE_03_CAJA_SPEC.md §H). Resto
-del Incremento 2 del Módulo 03: `payments.create`, `orders.close`. Router
-separado que comparte el prefijo `/orders` con `api/v1/orders.py` (Módulo
-02) — son acciones de Caja (Módulo 03) sobre el recurso orden, no se
-mezclan en el archivo de Módulo 02. FastAPI resuelve rutas por
-path+método, no por "dueño" del router, así que coexisten sin conflicto.
+Endpoints de pagos y cierre de orden (08_MODULE_03_CAJA_SPEC.md §H):
+`payments.create`, `orders.close`, y la anulación de pago del Incremento 3
+(`payments.void`/`.void_after_close`, resuelto dinámicamente en el caso de
+uso según el estado real de la orden). Router separado que comparte el
+prefijo `/orders` con `api/v1/orders.py` (Módulo 02) — son acciones de
+Caja (Módulo 03) sobre el recurso orden, no se mezclan en el archivo de
+Módulo 02. FastAPI resuelve rutas por path+método, no por "dueño" del
+router, así que coexisten sin conflicto.
 """
 
 import uuid
@@ -18,9 +20,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from gastroerp.api.v1.orders import OrderDetailResponse
 from gastroerp.application.auth.context import AuthContext
 from gastroerp.application.cash import payments as payment_use_cases
-from gastroerp.application.cash.dto import RegisterPaymentInput
+from gastroerp.application.cash.dto import RegisterPaymentInput, VoidPaymentInput
 from gastroerp.application.orders import use_cases as order_use_cases
-from gastroerp.core.security import require_permission
+from gastroerp.core.security import require_any_permission, require_permission
 from gastroerp.domain.cash.models import Payment
 from gastroerp.infrastructure.db.session import get_db_session
 
@@ -83,6 +85,11 @@ class PaymentResponse(BaseModel):
         )
 
 
+class PaymentVoidRequest(BaseModel):
+    cancellation_reason_id: uuid.UUID
+    cancelacion_detalle: str | None = None
+
+
 def _client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
 
@@ -108,6 +115,25 @@ async def register_payment(
     )
     payment = await payment_use_cases.register_payment(
         session, auth, order_id, data, ip=_client_ip(request)
+    )
+    return PaymentResponse.from_model(payment)
+
+
+@router.post("/{order_id}/payments/{payment_id}/void", response_model=PaymentResponse)
+async def void_payment(
+    order_id: uuid.UUID,
+    payment_id: uuid.UUID,
+    payload: PaymentVoidRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_any_permission("payments.void", "payments.void_after_close")),
+    session: AsyncSession = Depends(get_db_session),
+) -> PaymentResponse:
+    data = VoidPaymentInput(
+        cancellation_reason_id=payload.cancellation_reason_id,
+        cancelacion_detalle=payload.cancelacion_detalle,
+    )
+    payment = await payment_use_cases.void_payment(
+        session, auth, order_id, payment_id, data, ip=_client_ip(request)
     )
     return PaymentResponse.from_model(payment)
 

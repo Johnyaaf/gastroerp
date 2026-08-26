@@ -1,24 +1,27 @@
 """
 Casos de uso de pagos y cierre de orden — 08_MODULE_03_CAJA_SPEC.md §F, §J.
-Resto del Incremento 2 del Módulo 03 (`payments.create`, `orders.close`):
-registrar un pago contra una orden `servida` (vuelto calculado server-side,
-§F.4) y cerrar la orden con cuadre exacto obligatorio (§F.2). Anulación de
-pago (`payments.void`/`.void_after_close`) es Incremento 3, no vive acá.
+Registrar un pago contra una orden `servida` (vuelto calculado server-side,
+§F.4), cerrar la orden con cuadre exacto obligatorio (§F.2), y anular un
+pago (`void_payment`, Incremento 3, §F.5) — con reversión automática
+`cerrada -> servida` cuando corresponde.
 
-Concurrencia: ambas operaciones toman `SELECT ... FOR UPDATE` sobre la fila
-de la orden ANTES de decidir — mismo principio ya usado en
-`application/orders/use_cases.py` (`_recalculate_total`, `add_item`) y en
+Concurrencia: las tres operaciones toman `SELECT ... FOR UPDATE` sobre la
+fila de la orden ANTES de decidir — mismo principio ya usado en
+`application/orders/use_cases.py` (`_recalculate_total`, `add_item`, y
+ahora también `cancel_order`, corregido en este incremento) y en
 `application/cash/use_cases.py::open_cash_session`. Esto serializa:
   - dos cierres simultáneos de la MISMA orden (uno gana y comitea primero;
     el otro, al desbloquear, ve `estado_servicio` ya en `cerrada` y recibe
     409 — nunca un doble cierre).
   - un pago concurrente con una anulación de orden (`cancel_order`,
-    Módulo 02, que también toma el lock de fila vía su `UPDATE`
-    condicional) — cualquiera que gane el lock primero decide el estado
-    que el otro observa al desbloquear; si `cancel_order` gana, el pago ve
-    la orden ya `anulada` y se rechaza (§J: "cobrar una orden anulada... no
-    existe ningún camino"). Ver el informe de entrega sobre el caso NO
-    cubierto (pago que gana la carrera y luego la orden igual se anula).
+    Módulo 02) — cualquiera que gane el lock primero decide el estado que
+    el otro observa al desbloquear; el gap documentado en el informe del
+    incremento anterior (pago que gana la carrera y la orden igual se
+    anula) queda CERRADO en este incremento: `cancel_order` ahora también
+    toma este lock y rechaza (422, §F.5b) si observa algún pago activo.
+  - una anulación de pago concurrente con el cierre de la MISMA orden
+    (`void_payment` vs `close_order`) — el que gane el lock primero decide
+    el `estado_servicio`/cuadre que el otro observa al desbloquear.
 """
 
 import uuid
@@ -28,15 +31,16 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from gastroerp.application.auth.context import AuthContext
-from gastroerp.application.cash.dto import RegisterPaymentInput
+from gastroerp.application.cash.dto import RegisterPaymentInput, VoidPaymentInput
 from gastroerp.application.cash.shared import (
     get_cash_session_or_404,
     get_order_or_404,
     write_cash_audit,
 )
+from gastroerp.domain.cancellation_reasons.models import CancellationReason
 from gastroerp.domain.cash.calculations import calculate_payment_amounts, calculate_saldo_pendiente
 from gastroerp.domain.cash.models import CashRegister, Payment
-from gastroerp.domain.errors import ConflictError, NotFoundError, ValidationError
+from gastroerp.domain.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from gastroerp.domain.orders.models import Order
 from gastroerp.domain.payment_methods.models import PaymentMethod, PosTerminal
 from gastroerp.domain.tables.models import Table
@@ -179,3 +183,81 @@ async def close_order(
     )
     await session.commit()
     return locked_order
+
+
+async def void_payment(
+    session: AsyncSession,
+    actor: AuthContext,
+    order_id: uuid.UUID,
+    payment_id: uuid.UUID,
+    data: VoidPaymentInput,
+    ip: str | None = None,
+) -> Payment:
+    """
+    Anulación de pago, escalada por severidad (§F.5): si la orden todavía
+    está `servida`, alcanza con `payments.void` (GERENTE/ADMIN). Si la
+    orden ya está `cerrada`, exige `payments.void_after_close` (exclusivo
+    ADMIN) y revierte `estado_servicio` a `servida` en la MISMA transacción
+    — nunca queda una orden `cerrada` con un cuadre roto.
+
+    El permiso exacto requerido depende del estado ACTUAL de la orden, que
+    solo este caso de uso conoce (mismo criterio que
+    `application/orders/use_cases.py::cancel_item` con
+    `order_items.manage` vs `order_items.cancel_in_progress`) — la capa API
+    solo filtra con `require_any_permission("payments.void",
+    "payments.void_after_close")` a quien no tiene NINGUNO de los dos.
+
+    Bloquea la orden ANTES de leer su `estado_servicio` para decidir el
+    permiso: esto es lo que hace que la distinción `servida`/`cerrada` sea
+    segura bajo concurrencia real frente a `close_order` (que toma el mismo
+    lock) — ver el test de concurrencia dedicado.
+    """
+    order = await get_order_or_404(session, actor, order_id)
+
+    locked_order = (
+        await session.execute(select(Order).where(Order.id == order.id).with_for_update())
+    ).scalar_one()
+
+    payment = await session.get(Payment, payment_id)
+    if payment is None or payment.order_id != locked_order.id:
+        raise NotFoundError("Pago no encontrado")
+    if payment.anulado:
+        raise ValidationError("El pago ya está anulado")
+
+    reason = await session.get(CancellationReason, data.cancellation_reason_id)
+    if reason is None:
+        raise NotFoundError("Motivo de cancelación no encontrado")
+
+    order_was_cerrada = locked_order.estado_servicio == "cerrada"
+    required_permission = "payments.void_after_close" if order_was_cerrada else "payments.void"
+    if not actor.has_permission(required_permission):
+        raise ForbiddenError("No tiene permiso para anular este pago")
+
+    payment.anulado = True
+    payment.anulado_en = func.now()
+    payment.anulado_por = actor.user_id
+    payment.cancellation_reason_id = reason.id
+    payment.cancelacion_detalle = data.cancelacion_detalle
+
+    if order_was_cerrada:
+        locked_order.estado_servicio = "servida"
+
+    await write_cash_audit(
+        session,
+        actor,
+        accion="payment.void_after_close" if order_was_cerrada else "payment.void",
+        modulo="caja.payments",
+        entidad="payment",
+        entidad_id=payment.id,
+        valor_anterior={"anulado": False},
+        valor_nuevo={
+            "anulado": True,
+            "cancellation_reason_id": str(reason.id),
+            "cancelacion_detalle": data.cancelacion_detalle,
+            "order_reabierta_a_servida": order_was_cerrada,
+        },
+        ip=ip,
+    )
+    await session.commit()
+    await session.refresh(payment)
+    return payment

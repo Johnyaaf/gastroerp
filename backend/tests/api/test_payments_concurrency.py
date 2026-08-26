@@ -16,18 +16,18 @@ from decimal import Decimal
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from gastroerp.application.auth.context import load_auth_context
 from gastroerp.application.cash import payments as payment_use_cases
 from gastroerp.application.cash import use_cases as cash_use_cases
-from gastroerp.application.cash.dto import OpenCashSessionInput, RegisterPaymentInput
+from gastroerp.application.cash.dto import OpenCashSessionInput, RegisterPaymentInput, VoidPaymentInput
 from gastroerp.application.orders import use_cases as order_use_cases
 from gastroerp.application.orders.dto import CancelOrderInput, CreateOrderInput, CreateOrderItemInput
 from gastroerp.core.config import get_settings
 from gastroerp.domain.cancellation_reasons.models import CancellationReason
-from gastroerp.domain.cash.models import CashRegister
+from gastroerp.domain.cash.models import CashRegister, Payment
 from gastroerp.domain.categories.models import Category
 from gastroerp.domain.companies.models import Company
 from gastroerp.domain.errors import ConflictError, ValidationError
@@ -279,19 +279,17 @@ async def test_cierre_simultaneo_de_la_misma_orden_un_exito_un_conflicto(real_se
 
 
 @pytest.mark.asyncio
-async def test_pago_concurrente_con_anulacion_de_orden_no_deja_estado_corrupto(real_seed) -> None:
+async def test_pago_concurrente_con_anulacion_de_orden_un_exito_un_rechazo(real_seed) -> None:
     """
-    Caso NO completamente resuelto por este incremento (documentado en el
-    informe de entrega, no una garantía que el código dé hoy): `cancel_order`
-    (Módulo 02) no chequea si la orden ya tiene pagos registrados, así que
-    puede ganar su propia carrera igual que si no hubiera pago — la orden
-    puede terminar `anulada` con un pago real registrado contra ella. Lo que
-    SÍ está protegido acá (y es lo que este test verifica de verdad): la
-    condición de `register_payment` sobre `estado_servicio == 'servida'` se
-    evalúa bajo el mismo lock de fila que usa `cancel_order`, así que nunca
-    hay una excepción cruda ni un estado a medio camino — el pago o se
-    registra limpio (vio la orden todavía servida) o se rechaza limpio con
-    ValidationError (vio la orden ya anulada).
+    Gap real reportado al cerrar el incremento anterior, CERRADO en este
+    incremento por §F.5b: `cancel_order` (Módulo 02) ahora toma
+    `SELECT ... FOR UPDATE` sobre la orden y rechaza si observa algún pago
+    activo — el mismo lock que `register_payment` toma antes de insertar
+    un pago. Esto convierte la carrera en una exclusión mutua real: si el
+    pago gana el lock primero, se registra y `cancel_order` lo ve y
+    rechaza (422); si `cancel_order` gana primero, anula la orden y
+    `register_payment` la ve `anulada` y rechaza (422) — nunca los dos
+    triunfan a la vez, nunca los dos fallan.
     """
     (
         engine,
@@ -335,17 +333,135 @@ async def test_pago_concurrente_con_anulacion_de_orden_no_deja_estado_corrupto(r
     async def _cancel() -> str:
         async with session_factory() as session:
             actor = await load_auth_context(session, user_id)
-            await order_use_cases.cancel_order(
-                session, actor, order_id, CancelOrderInput(cancellation_reason_id=reason_id)
-            )
-            return "ok"
+            try:
+                await order_use_cases.cancel_order(
+                    session, actor, order_id, CancelOrderInput(cancellation_reason_id=reason_id)
+                )
+                return "ok"
+            except ValidationError:
+                return "rejected"
 
     pay_result, cancel_result = await asyncio.gather(_pay(), _cancel())
 
-    assert pay_result in ("ok", "rejected")
-    assert cancel_result == "ok"
+    # Exclusión mutua real: exactamente uno de los dos triunfa.
+    assert {pay_result, cancel_result} == {"ok", "rejected"}
 
     async with session_factory() as session:
         order = await session.get(Order, order_id)
         assert order is not None
-        assert order.estado_servicio == "anulada"
+        if pay_result == "ok":
+            assert order.estado_servicio == "servida"
+            active_payments = (
+                await session.execute(
+                    select(func.count())
+                    .select_from(Payment)
+                    .where(Payment.order_id == order_id, Payment.anulado.is_(False))
+                )
+            ).scalar_one()
+            assert active_payments == 1
+        else:
+            assert order.estado_servicio == "anulada"
+
+
+@pytest.mark.asyncio
+async def test_anular_pago_mientras_se_cierra_la_orden_en_paralelo_nunca_deja_cuadre_roto(real_seed) -> None:
+    """
+    §L (obligatorio): anular un pago mientras se intenta cerrar la orden en
+    paralelo. `close_order` y `void_payment` toman el mismo lock de fila
+    (`SELECT ... FOR UPDATE` sobre la orden) antes de decidir, así que
+    quedan totalmente serializados — sea cual sea el orden real de
+    ejecución, el estado final converge exactamente igual: la orden nunca
+    queda `cerrada` con un pago activo de menos que su total (cuadre
+    roto). Si `close_order` ganó el lock primero, `void_payment` la
+    encuentra `cerrada` y la revierte a `servida` al anular (§F.5). Si
+    `void_payment` ganó primero, `close_order` encuentra el cuadre ya roto
+    (falta el monto del pago recién anulado) y rechaza (422).
+    """
+    (
+        engine,
+        session_factory,
+        company_id,
+        location_id,
+        product_id,
+        register_id,
+        payment_method_id,
+        user_id,
+        reason_id,
+    ) = real_seed
+
+    order_id = await _create_servida_order(session_factory, user_id, location_id, product_id)
+
+    async with session_factory() as session:
+        actor = await load_auth_context(session, user_id)
+        cash_session = await cash_use_cases.open_cash_session(
+            session, actor, OpenCashSessionInput(cash_register_id=register_id, fondo_inicial=Decimal("0"))
+        )
+        payment_1 = await payment_use_cases.register_payment(
+            session,
+            actor,
+            order_id,
+            RegisterPaymentInput(
+                cash_session_id=cash_session.id,
+                payment_method_id=payment_method_id,
+                monto_recibido=Decimal("5000"),
+            ),
+        )
+        await payment_use_cases.register_payment(
+            session,
+            actor,
+            order_id,
+            RegisterPaymentInput(
+                cash_session_id=cash_session.id,
+                payment_method_id=payment_method_id,
+                monto_recibido=Decimal("5000"),
+            ),
+        )
+        payment_1_id = payment_1.id
+
+    async def _close() -> str:
+        async with session_factory() as session:
+            actor = await load_auth_context(session, user_id)
+            try:
+                await payment_use_cases.close_order(session, actor, order_id)
+                return "ok"
+            except (ConflictError, ValidationError):
+                return "rejected"
+
+    async def _void() -> str:
+        async with session_factory() as session:
+            actor = await load_auth_context(session, user_id)
+            await payment_use_cases.void_payment(
+                session,
+                actor,
+                order_id,
+                payment_1_id,
+                VoidPaymentInput(cancellation_reason_id=reason_id),
+            )
+            return "ok"
+
+    close_result, void_result = await asyncio.gather(_close(), _void())
+
+    # void_payment nunca falla en este escenario (el pago existe, sigue sin
+    # anular al momento de arrancar, y el actor es ADMIN — tiene ambos
+    # permisos, así que la escalada por severidad nunca lo bloquea).
+    assert void_result == "ok"
+    assert close_result in ("ok", "rejected")
+
+    async with session_factory() as session:
+        order = await session.get(Order, order_id)
+        assert order is not None
+        # Estado final determinístico sea cual sea el orden real de
+        # ejecución (ver docstring): nunca cerrada con cuadre roto.
+        assert order.estado_servicio == "servida"
+
+        voided_payment = await session.get(Payment, payment_1_id)
+        assert voided_payment.anulado is True
+
+        active_total = (
+            await session.execute(
+                select(func.coalesce(func.sum(Payment.monto), 0)).where(
+                    Payment.order_id == order_id, Payment.anulado.is_(False)
+                )
+            )
+        ).scalar_one()
+        assert active_total == Decimal("5000")

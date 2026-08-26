@@ -67,6 +67,7 @@ from gastroerp.application.orders.shared import (
 )
 from gastroerp.application.products.shared import get_product_or_404
 from gastroerp.domain.cancellation_reasons.models import CancellationReason
+from gastroerp.domain.cash.models import Payment
 from gastroerp.domain.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from gastroerp.domain.orders.models import Order, OrderDailyCounter, OrderItem, OrderItemModifier
 from gastroerp.domain.orders.transitions import prerequisite_state, required_cancellation_permission
@@ -445,6 +446,17 @@ async def cancel_order(
     Los ítems ya `entregado` NO se tocan — cancelar desde `entregado` sigue
     sin tener ninguna vía en este módulo (§O), ni siquiera como efecto de
     anular la orden completa.
+
+    08_MODULE_03_CAJA_SPEC.md §F.5b (Incremento 3 del Módulo 03, gap real
+    encontrado al cerrar el Incremento 2): se rechaza (422) si la orden
+    tiene algún `payment` en `anulado = false` — a diferencia de los
+    `order_items` pendientes, un pago es dinero real, no se anula en
+    cascada como efecto secundario. Por eso esta función ahora toma
+    `SELECT ... FOR UPDATE` sobre la orden ANTES de decidir, en vez del
+    `UPDATE` condicional que usaba antes solo, mismo motivo que
+    `application/cash/payments.py::register_payment` toma el mismo lock
+    antes de insertar un pago — sin este lock compartido, un pago podría
+    colarse entre el chequeo de abajo y la anulación.
     """
     order = await get_order_or_404(session, actor, order_id)
 
@@ -452,10 +464,30 @@ async def cancel_order(
     if reason is None:
         raise NotFoundError("Motivo de cancelación no encontrado")
 
-    observed_estado = order.estado_servicio
-    stmt = (
+    locked_order = (
+        await session.execute(select(Order).where(Order.id == order.id).with_for_update())
+    ).scalar_one()
+
+    observed_estado = locked_order.estado_servicio
+    if observed_estado not in _CANCELLABLE_ORDER_SERVICE_STATES:
+        raise ConflictError("La orden no está en un estado que permita anularla")
+
+    has_active_payment_stmt = (
+        select(Payment.id)
+        .where(Payment.order_id == locked_order.id, Payment.anulado.is_(False))
+        .limit(1)
+    )
+    has_active_payment = (
+        await session.execute(has_active_payment_stmt)
+    ).scalar_one_or_none() is not None
+    if has_active_payment:
+        raise ValidationError(
+            "No se puede anular una orden con pagos activos registrados. Anule los pagos primero."
+        )
+
+    await session.execute(
         update(Order)
-        .where(Order.id == order.id, Order.estado_servicio.in_(_CANCELLABLE_ORDER_SERVICE_STATES))
+        .where(Order.id == order.id)
         .values(
             estado_servicio="anulada",
             cancellation_reason_id=reason.id,
@@ -464,9 +496,6 @@ async def cancel_order(
             anulada_por=actor.user_id,
         )
     )
-    result = await session.execute(stmt)
-    if result.rowcount != 1:
-        raise ConflictError("La orden no está en un estado que permita anularla")
 
     await session.refresh(order)
 

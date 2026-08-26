@@ -18,10 +18,11 @@ from gastroerp.application.cash.dto import (
     CloseCashSessionInput,
     OpenCashSessionInput,
     RegisterPaymentInput,
+    VoidPaymentInput,
 )
 from gastroerp.application.orders import use_cases as order_use_cases
 from gastroerp.application.orders.dto import CancelOrderInput, CreateOrderInput, CreateOrderItemInput
-from gastroerp.domain.errors import ConflictError, NotFoundError, ValidationError
+from gastroerp.domain.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from tests.conftest import (
     get_cancellation_reason,
     make_cash_register,
@@ -265,6 +266,70 @@ async def test_registrar_pago_sobre_orden_anulada_es_rechazado(db_session: Async
 
 
 @pytest.mark.asyncio
+async def test_anular_orden_con_pago_activo_es_rechazado(db_session: AsyncSession) -> None:
+    """§F.5b (v1.4, Incremento 3, gap real encontrado al cerrar el
+    Incremento 2, decisión tomada — opción (a): bloquear, no cascada).
+    Modificación puntual a `cancel_order` (Módulo 02): el resto de su
+    comportamiento (cascada de order_items, liberar mesa, etc.) sigue
+    intacto — ver `tests/application/test_orders_use_cases.py` y
+    `tests/api/test_orders*.py`, sin regresiones tras este cambio."""
+    ctx = await _servida_order_with_open_session(db_session, precio_venta=Decimal("10000"))
+    await payment_use_cases.register_payment(
+        db_session,
+        ctx["actor"],
+        ctx["order"].id,
+        RegisterPaymentInput(
+            cash_session_id=ctx["cash_session"].id,
+            payment_method_id=ctx["payment_method"].id,
+            monto_recibido=Decimal("4000"),
+        ),
+    )
+
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+    with pytest.raises(ValidationError):
+        await order_use_cases.cancel_order(
+            db_session, ctx["actor"], ctx["order"].id, CancelOrderInput(cancellation_reason_id=reason.id)
+        )
+
+    await db_session.refresh(ctx["order"])
+    assert ctx["order"].estado_servicio == "servida"
+
+
+@pytest.mark.asyncio
+async def test_anular_orden_es_valida_una_vez_anulados_los_pagos_activos(db_session: AsyncSession) -> None:
+    """Confirma el camino correcto que documenta §F.5b: anular el pago
+    primero, y recién entonces la orden se puede anular. `void_payment`
+    todavía no existe en este punto del archivo (se agrega más abajo en el
+    mismo módulo) — acá se simula la anulación del pago directo sobre el
+    modelo para no depender del orden de definición del resto del
+    incremento."""
+    from gastroerp.domain.cash.models import Payment
+
+    ctx = await _servida_order_with_open_session(db_session, precio_venta=Decimal("10000"))
+    payment = await payment_use_cases.register_payment(
+        db_session,
+        ctx["actor"],
+        ctx["order"].id,
+        RegisterPaymentInput(
+            cash_session_id=ctx["cash_session"].id,
+            payment_method_id=ctx["payment_method"].id,
+            monto_recibido=Decimal("4000"),
+        ),
+    )
+    payment_row = await db_session.get(Payment, payment.id)
+    payment_row.anulado = True
+    await db_session.commit()
+
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+    cancelled = await order_use_cases.cancel_order(
+        db_session, ctx["actor"], ctx["order"].id, CancelOrderInput(cancellation_reason_id=reason.id)
+    )
+    assert cancelled.estado_servicio == "anulada"
+
+
+@pytest.mark.asyncio
 async def test_registrar_segundo_pago_sobre_orden_ya_totalmente_pagada_es_rechazado(
     db_session: AsyncSession,
 ) -> None:
@@ -500,3 +565,185 @@ async def test_cerrar_turno_no_incluye_pagos_no_efectivo(db_session: AsyncSessio
         db_session, ctx["actor"], ctx["cash_session"].id, CloseCashSessionInput(efectivo_contado=Decimal("0"))
     )
     assert closed_session.efectivo_esperado == Decimal("0")
+
+
+# --------------------------------------------------------------------------
+# Anulación de pago (Incremento 3, §F.5) — payments.void / .void_after_close
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_void_payment_orden_servida_gerente_alcanza(db_session: AsyncSession) -> None:
+    ctx = await _servida_order_with_open_session(db_session, precio_venta=Decimal("10000"))
+    payment = await payment_use_cases.register_payment(
+        db_session,
+        ctx["actor"],
+        ctx["order"].id,
+        RegisterPaymentInput(
+            cash_session_id=ctx["cash_session"].id,
+            payment_method_id=ctx["payment_method"].id,
+            monto_recibido=Decimal("4000"),
+        ),
+    )
+    gerente, _ = await make_user(db_session, ctx["company"], ctx["roles"]["GERENTE"], [ctx["location"]])
+    gerente_actor = await load_auth_context(db_session, gerente.id)
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+
+    voided = await payment_use_cases.void_payment(
+        db_session,
+        gerente_actor,
+        ctx["order"].id,
+        payment.id,
+        VoidPaymentInput(cancellation_reason_id=reason.id, cancelacion_detalle="Cobro duplicado"),
+    )
+
+    assert voided.anulado is True
+    assert voided.cancellation_reason_id == reason.id
+    await db_session.refresh(ctx["order"])
+    assert ctx["order"].estado_servicio == "servida"
+
+
+@pytest.mark.asyncio
+async def test_void_payment_orden_cerrada_gerente_es_rechazado(db_session: AsyncSession) -> None:
+    """Criterio de aceptación explícito de §K: anular un pago de una orden
+    ya CERRADA requiere payments.void_after_close, exclusivo ADMIN —
+    GERENTE no alcanza aunque tenga payments.void."""
+    ctx = await _servida_order_with_open_session(db_session, precio_venta=Decimal("10000"))
+    payment = await payment_use_cases.register_payment(
+        db_session,
+        ctx["actor"],
+        ctx["order"].id,
+        RegisterPaymentInput(
+            cash_session_id=ctx["cash_session"].id,
+            payment_method_id=ctx["payment_method"].id,
+            monto_recibido=Decimal("10000"),
+        ),
+    )
+    await payment_use_cases.close_order(db_session, ctx["actor"], ctx["order"].id)
+
+    gerente, _ = await make_user(db_session, ctx["company"], ctx["roles"]["GERENTE"], [ctx["location"]])
+    gerente_actor = await load_auth_context(db_session, gerente.id)
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+
+    with pytest.raises(ForbiddenError):
+        await payment_use_cases.void_payment(
+            db_session,
+            gerente_actor,
+            ctx["order"].id,
+            payment.id,
+            VoidPaymentInput(cancellation_reason_id=reason.id),
+        )
+
+    await db_session.refresh(ctx["order"])
+    assert ctx["order"].estado_servicio == "cerrada"
+    await db_session.refresh(payment)
+    assert payment.anulado is False
+
+
+@pytest.mark.asyncio
+async def test_void_payment_orden_cerrada_admin_revierte_a_servida(db_session: AsyncSession) -> None:
+    """Criterio de aceptación explícito de §K: ADMIN anula el pago de una
+    orden CERRADA -> el pago queda anulado y la orden vuelve a SERVIDA
+    automáticamente, en la misma transacción."""
+    ctx = await _servida_order_with_open_session(db_session, precio_venta=Decimal("10000"))
+    payment = await payment_use_cases.register_payment(
+        db_session,
+        ctx["actor"],
+        ctx["order"].id,
+        RegisterPaymentInput(
+            cash_session_id=ctx["cash_session"].id,
+            payment_method_id=ctx["payment_method"].id,
+            monto_recibido=Decimal("10000"),
+        ),
+    )
+    closed = await payment_use_cases.close_order(db_session, ctx["actor"], ctx["order"].id)
+    assert closed.estado_servicio == "cerrada"
+
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+    voided = await payment_use_cases.void_payment(
+        db_session,
+        ctx["actor"],  # ADMIN
+        ctx["order"].id,
+        payment.id,
+        VoidPaymentInput(cancellation_reason_id=reason.id, cancelacion_detalle="Error de cuadre"),
+    )
+
+    assert voided.anulado is True
+    await db_session.refresh(ctx["order"])
+    assert ctx["order"].estado_servicio == "servida"
+
+
+@pytest.mark.asyncio
+async def test_void_payment_ya_anulado_es_rechazado(db_session: AsyncSession) -> None:
+    ctx = await _servida_order_with_open_session(db_session, precio_venta=Decimal("10000"))
+    payment = await payment_use_cases.register_payment(
+        db_session,
+        ctx["actor"],
+        ctx["order"].id,
+        RegisterPaymentInput(
+            cash_session_id=ctx["cash_session"].id,
+            payment_method_id=ctx["payment_method"].id,
+            monto_recibido=Decimal("4000"),
+        ),
+    )
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+    await payment_use_cases.void_payment(
+        db_session, ctx["actor"], ctx["order"].id, payment.id, VoidPaymentInput(cancellation_reason_id=reason.id)
+    )
+
+    with pytest.raises(ValidationError):
+        await payment_use_cases.void_payment(
+            db_session,
+            ctx["actor"],
+            ctx["order"].id,
+            payment.id,
+            VoidPaymentInput(cancellation_reason_id=reason.id),
+        )
+
+
+@pytest.mark.asyncio
+async def test_void_payment_inexistente_da_404(db_session: AsyncSession) -> None:
+    ctx = await _servida_order_with_open_session(db_session, precio_venta=Decimal("10000"))
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+
+    with pytest.raises(NotFoundError):
+        await payment_use_cases.void_payment(
+            db_session,
+            ctx["actor"],
+            ctx["order"].id,
+            uuid.uuid4(),
+            VoidPaymentInput(cancellation_reason_id=reason.id),
+        )
+
+
+@pytest.mark.asyncio
+async def test_void_payment_cajero_sin_permiso_es_rechazado(db_session: AsyncSession) -> None:
+    ctx = await _servida_order_with_open_session(db_session, precio_venta=Decimal("10000"))
+    payment = await payment_use_cases.register_payment(
+        db_session,
+        ctx["actor"],
+        ctx["order"].id,
+        RegisterPaymentInput(
+            cash_session_id=ctx["cash_session"].id,
+            payment_method_id=ctx["payment_method"].id,
+            monto_recibido=Decimal("4000"),
+        ),
+    )
+    cajero, _ = await make_user(db_session, ctx["company"], ctx["roles"]["CAJERO"], [ctx["location"]])
+    cajero_actor = await load_auth_context(db_session, cajero.id)
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+
+    with pytest.raises(ForbiddenError):
+        await payment_use_cases.void_payment(
+            db_session,
+            cajero_actor,
+            ctx["order"].id,
+            payment.id,
+            VoidPaymentInput(cancellation_reason_id=reason.id),
+        )

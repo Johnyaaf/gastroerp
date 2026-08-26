@@ -41,3 +41,9 @@ class RegisterPaymentInput:
     numero_operacion: str | None = None
     codigo_autorizacion: str | None = None
     referencia_transferencia: str | None = None
+
+
+@dataclass(frozen=True)
+class VoidPaymentInput:
+    cancellation_reason_id: uuid.UUID
+    cancelacion_detalle: str | None = None

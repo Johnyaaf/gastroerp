@@ -84,6 +84,8 @@ async def _servida_order_with_open_session_via_http(
         "order_id": order["id"],
         "cash_session_id": cash_session["id"],
         "payment_method_id": str(payment_method.id),
+        "company": company,
+        "location": location,
     }
 
 
@@ -261,3 +263,142 @@ async def test_cobrar_una_orden_no_servida_da_422(client: AsyncClient, db_sessio
         headers=headers,
     )
     assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_anular_orden_con_pago_activo_da_422(client: AsyncClient, db_session: AsyncSession) -> None:
+    """§F.5b (v1.4): cancel_order (Módulo 02) rechaza si la orden tiene
+    algún pago activo — modificación puntual, no cascada."""
+    ctx = await _servida_order_with_open_session_via_http(client, db_session, precio_venta=Decimal("10000"))
+    await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments",
+        json={
+            "cash_session_id": ctx["cash_session_id"],
+            "payment_method_id": ctx["payment_method_id"],
+            "monto_recibido": "4000",
+        },
+        headers=ctx["headers"],
+    )
+
+    reasons_response = await client.get("/api/v1/cancellation-reasons", headers=ctx["headers"])
+    reason_id = reasons_response.json()[0]["id"]
+
+    response = await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/cancel",
+        json={"cancellation_reason_id": reason_id},
+        headers=ctx["headers"],
+    )
+    assert response.status_code == 422
+
+    order_response = await client.get(f"/api/v1/orders/{ctx['order_id']}", headers=ctx["headers"])
+    assert order_response.json()["estado_servicio"] == "servida"
+
+
+@pytest.mark.asyncio
+async def test_void_payment_orden_servida_devuelve_200_anulado(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    ctx = await _servida_order_with_open_session_via_http(client, db_session, precio_venta=Decimal("10000"))
+    payment_response = await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments",
+        json={
+            "cash_session_id": ctx["cash_session_id"],
+            "payment_method_id": ctx["payment_method_id"],
+            "monto_recibido": "4000",
+        },
+        headers=ctx["headers"],
+    )
+    payment_id = payment_response.json()["id"]
+
+    reasons_response = await client.get("/api/v1/cancellation-reasons", headers=ctx["headers"])
+    reason_id = reasons_response.json()[0]["id"]
+
+    response = await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments/{payment_id}/void",
+        json={"cancellation_reason_id": reason_id, "cancelacion_detalle": "Cobro erróneo"},
+        headers=ctx["headers"],
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["anulado"] is True
+    assert body["cancellation_reason_id"] == reason_id
+
+
+@pytest.mark.asyncio
+async def test_void_payment_reabre_orden_cerrada_a_servida_de_punta_a_punta(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Criterio de aceptación explícito de §K, verificado de punta a
+    punta vía HTTP: ADMIN anula el pago de una orden CERRADA -> el pago
+    queda anulado y orders.estado_servicio vuelve a SERVIDA."""
+    ctx = await _servida_order_with_open_session_via_http(client, db_session, precio_venta=Decimal("10000"))
+    payment_response = await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments",
+        json={
+            "cash_session_id": ctx["cash_session_id"],
+            "payment_method_id": ctx["payment_method_id"],
+            "monto_recibido": "10000",
+        },
+        headers=ctx["headers"],
+    )
+    payment_id = payment_response.json()["id"]
+
+    close_response = await client.post(f"/api/v1/orders/{ctx['order_id']}/close", headers=ctx["headers"])
+    assert close_response.json()["estado_servicio"] == "cerrada"
+
+    reasons_response = await client.get("/api/v1/cancellation-reasons", headers=ctx["headers"])
+    reason_id = reasons_response.json()[0]["id"]
+
+    void_response = await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments/{payment_id}/void",
+        json={"cancellation_reason_id": reason_id},
+        headers=ctx["headers"],
+    )
+    assert void_response.status_code == 200
+    assert void_response.json()["anulado"] is True
+
+    order_response = await client.get(f"/api/v1/orders/{ctx['order_id']}", headers=ctx["headers"])
+    assert order_response.json()["estado_servicio"] == "servida"
+
+
+@pytest.mark.asyncio
+async def test_void_payment_ya_anulado_da_422(client: AsyncClient, db_session: AsyncSession) -> None:
+    ctx = await _servida_order_with_open_session_via_http(client, db_session, precio_venta=Decimal("10000"))
+    payment_response = await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments",
+        json={
+            "cash_session_id": ctx["cash_session_id"],
+            "payment_method_id": ctx["payment_method_id"],
+            "monto_recibido": "4000",
+        },
+        headers=ctx["headers"],
+    )
+    payment_id = payment_response.json()["id"]
+    reasons_response = await client.get("/api/v1/cancellation-reasons", headers=ctx["headers"])
+    reason_id = reasons_response.json()[0]["id"]
+
+    await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments/{payment_id}/void",
+        json={"cancellation_reason_id": reason_id},
+        headers=ctx["headers"],
+    )
+    second_void = await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments/{payment_id}/void",
+        json={"cancellation_reason_id": reason_id},
+        headers=ctx["headers"],
+    )
+    assert second_void.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_void_payment_inexistente_da_404(client: AsyncClient, db_session: AsyncSession) -> None:
+    ctx = await _servida_order_with_open_session_via_http(client, db_session, precio_venta=Decimal("10000"))
+    reasons_response = await client.get("/api/v1/cancellation-reasons", headers=ctx["headers"])
+    reason_id = reasons_response.json()[0]["id"]
+
+    response = await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments/{uuid.uuid4()}/void",
+        json={"cancellation_reason_id": reason_id},
+        headers=ctx["headers"],
+    )
+    assert response.status_code == 404
