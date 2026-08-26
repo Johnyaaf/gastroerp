@@ -1,6 +1,13 @@
 """
 Endpoints de órdenes e ítems de orden (06_MODULE_02_SPEC.md §H). Incremento 3
 del Módulo 02: anulación completa de orden — cierra el backend del módulo.
+
+`PaymentResponse` vive acá (no en `api/v1/payments.py`) aunque sea un
+concepto de Caja/Módulo 03: `OrderDetailResponse.payments` (gap real
+encontrado al cerrar el Incremento 3 del Módulo 03, 08_MODULE_03_CAJA_SPEC.md
+v1.5 §H) la necesita, y `api/v1/payments.py` ya importa `OrderDetailResponse`
+desde este archivo — definirla también acá y que `payments.py` la importe
+de vuelta evita un import circular entre ambos routers.
 """
 
 import uuid
@@ -23,6 +30,7 @@ from gastroerp.application.orders.dto import (
 )
 from gastroerp.application.orders.use_cases import OrderDetail, OrderItemModifierDetail
 from gastroerp.core.security import require_any_permission, require_permission
+from gastroerp.domain.cash.models import Payment
 from gastroerp.domain.orders.models import Order, OrderItem
 from gastroerp.infrastructure.db.session import get_db_session
 
@@ -159,8 +167,57 @@ class OrderResponse(BaseModel):
         )
 
 
+class PaymentResponse(BaseModel):
+    id: uuid.UUID
+    order_id: uuid.UUID
+    cash_session_id: uuid.UUID
+    payment_method_id: uuid.UUID
+    pos_terminal_id: uuid.UUID | None
+    usuario_id: uuid.UUID
+    monto: Decimal
+    monto_recibido: Decimal | None
+    vuelto: Decimal | None
+    numero_operacion: str | None
+    codigo_autorizacion: str | None
+    referencia_transferencia: str | None
+    cancellation_reason_id: uuid.UUID | None
+    cancelacion_detalle: str | None
+    anulado: bool
+    anulado_en: datetime | None
+    anulado_por: uuid.UUID | None
+    created_at: datetime
+    updated_at: datetime
+
+    @classmethod
+    def from_model(cls, payment: Payment) -> "PaymentResponse":
+        return cls(
+            id=payment.id,
+            order_id=payment.order_id,
+            cash_session_id=payment.cash_session_id,
+            payment_method_id=payment.payment_method_id,
+            pos_terminal_id=payment.pos_terminal_id,
+            usuario_id=payment.usuario_id,
+            monto=payment.monto,
+            monto_recibido=payment.monto_recibido,
+            vuelto=payment.vuelto,
+            numero_operacion=payment.numero_operacion,
+            codigo_autorizacion=payment.codigo_autorizacion,
+            referencia_transferencia=payment.referencia_transferencia,
+            cancellation_reason_id=payment.cancellation_reason_id,
+            cancelacion_detalle=payment.cancelacion_detalle,
+            anulado=payment.anulado,
+            anulado_en=payment.anulado_en,
+            anulado_por=payment.anulado_por,
+            created_at=payment.created_at,
+            updated_at=payment.updated_at,
+        )
+
+
 class OrderDetailResponse(OrderResponse):
     items: list[OrderItemResponse]
+    # 08_MODULE_03_CAJA_SPEC.md v1.5 §H: siempre presente, lista vacía si no
+    # hay pagos, nunca omitido — mismo criterio que `items`.
+    payments: list[PaymentResponse]
 
     @classmethod
     def from_detail(cls, detail: OrderDetail) -> "OrderDetailResponse":
@@ -171,6 +228,7 @@ class OrderDetailResponse(OrderResponse):
                 OrderItemResponse.from_model(item, detail.modifiers_by_item.get(item.id, []))
                 for item in detail.items
             ],
+            payments=[PaymentResponse.from_model(payment) for payment in detail.payments],
         )
 
 

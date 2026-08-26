@@ -113,6 +113,121 @@ async def test_registrar_pago_devuelve_201_con_monto_y_vuelto(
     assert body["anulado"] is False
 
 
+# --------------------------------------------------------------------------
+# OrderDetailResponse.payments[] (08_MODULE_03_CAJA_SPEC.md v1.5 §H, gap
+# real encontrado al cerrar el Incremento 3): siempre presente, igual que
+# items[] — se verifica en los 3 endpoints que devuelven OrderDetailResponse.
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_post_orders_incluye_payments_vacio_sin_pagos(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    admin = await _admin(db_session, company, location)
+
+    response = await client.post(
+        "/api/v1/orders",
+        json={
+            "client_request_id": str(uuid.uuid4()),
+            "location_id": str(location.id),
+            "tipo": "mostrador",
+        },
+        headers=auth_header_for(admin),
+    )
+    assert response.status_code == 201
+    assert response.json()["payments"] == []
+
+
+@pytest.mark.asyncio
+async def test_get_order_incluye_payments_con_los_datos_correctos(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    ctx = await _servida_order_with_open_session_via_http(client, db_session, precio_venta=Decimal("10000"))
+
+    payment_response = await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments",
+        json={
+            "cash_session_id": ctx["cash_session_id"],
+            "payment_method_id": ctx["payment_method_id"],
+            "monto_recibido": "10000",
+        },
+        headers=ctx["headers"],
+    )
+    payment_id = payment_response.json()["id"]
+
+    order_response = await client.get(f"/api/v1/orders/{ctx['order_id']}", headers=ctx["headers"])
+    assert order_response.status_code == 200
+    payments = order_response.json()["payments"]
+
+    assert len(payments) == 1
+    payment = payments[0]
+    assert payment["id"] == payment_id
+    assert payment["order_id"] == ctx["order_id"]
+    assert payment["cash_session_id"] == ctx["cash_session_id"]
+    assert payment["payment_method_id"] == ctx["payment_method_id"]
+    assert payment["monto"] == "10000.00"
+    assert payment["monto_recibido"] == "10000.00"
+    assert payment["vuelto"] == "0.00"
+    assert payment["anulado"] is False
+    assert payment["anulado_en"] is None
+    assert payment["anulado_por"] is None
+
+
+@pytest.mark.asyncio
+async def test_get_order_sin_pagos_devuelve_payments_vacio(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    ctx = await _servida_order_with_open_session_via_http(client, db_session, precio_venta=Decimal("10000"))
+
+    response = await client.get(f"/api/v1/orders/{ctx['order_id']}", headers=ctx["headers"])
+    assert response.status_code == 200
+    assert response.json()["payments"] == []
+
+
+@pytest.mark.asyncio
+async def test_cancel_order_incluye_payments_anulados(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Un pago ya ANULADO no bloquea §F.5b — la orden se puede anular
+    igual, y la respuesta de POST /orders/{id}/cancel (también
+    OrderDetailResponse) sigue mostrando ese pago en payments[]."""
+    ctx = await _servida_order_with_open_session_via_http(client, db_session, precio_venta=Decimal("10000"))
+    payment_response = await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments",
+        json={
+            "cash_session_id": ctx["cash_session_id"],
+            "payment_method_id": ctx["payment_method_id"],
+            "monto_recibido": "4000",
+        },
+        headers=ctx["headers"],
+    )
+    payment_id = payment_response.json()["id"]
+
+    reasons_response = await client.get("/api/v1/cancellation-reasons", headers=ctx["headers"])
+    reason_id = reasons_response.json()[0]["id"]
+
+    await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/payments/{payment_id}/void",
+        json={"cancellation_reason_id": reason_id},
+        headers=ctx["headers"],
+    )
+
+    cancel_response = await client.post(
+        f"/api/v1/orders/{ctx['order_id']}/cancel",
+        json={"cancellation_reason_id": reason_id},
+        headers=ctx["headers"],
+    )
+    assert cancel_response.status_code == 200
+    body = cancel_response.json()
+    assert body["estado_servicio"] == "anulada"
+    assert len(body["payments"]) == 1
+    assert body["payments"][0]["id"] == payment_id
+    assert body["payments"][0]["anulado"] is True
+
+
 @pytest.mark.asyncio
 async def test_registrar_pago_sin_turno_abierto_da_422(client: AsyncClient, db_session: AsyncSession) -> None:
     ctx = await _servida_order_with_open_session_via_http(client, db_session, precio_venta=Decimal("10000"))

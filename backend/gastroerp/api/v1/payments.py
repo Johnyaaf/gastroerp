@@ -10,20 +10,18 @@ router, así que coexisten sin conflicto.
 """
 
 import uuid
-from datetime import datetime
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from gastroerp.api.v1.orders import OrderDetailResponse
+from gastroerp.api.v1.orders import OrderDetailResponse, PaymentResponse
 from gastroerp.application.auth.context import AuthContext
 from gastroerp.application.cash import payments as payment_use_cases
 from gastroerp.application.cash.dto import RegisterPaymentInput, VoidPaymentInput
 from gastroerp.application.orders import use_cases as order_use_cases
 from gastroerp.core.security import require_any_permission, require_permission
-from gastroerp.domain.cash.models import Payment
 from gastroerp.infrastructure.db.session import get_db_session
 
 router = APIRouter(prefix="/orders", tags=["payments"])
@@ -37,52 +35,6 @@ class PaymentCreateRequest(BaseModel):
     numero_operacion: str | None = None
     codigo_autorizacion: str | None = None
     referencia_transferencia: str | None = None
-
-
-class PaymentResponse(BaseModel):
-    id: uuid.UUID
-    order_id: uuid.UUID
-    cash_session_id: uuid.UUID
-    payment_method_id: uuid.UUID
-    pos_terminal_id: uuid.UUID | None
-    usuario_id: uuid.UUID
-    monto: Decimal
-    monto_recibido: Decimal | None
-    vuelto: Decimal | None
-    numero_operacion: str | None
-    codigo_autorizacion: str | None
-    referencia_transferencia: str | None
-    cancellation_reason_id: uuid.UUID | None
-    cancelacion_detalle: str | None
-    anulado: bool
-    anulado_en: datetime | None
-    anulado_por: uuid.UUID | None
-    created_at: datetime
-    updated_at: datetime
-
-    @classmethod
-    def from_model(cls, payment: Payment) -> "PaymentResponse":
-        return cls(
-            id=payment.id,
-            order_id=payment.order_id,
-            cash_session_id=payment.cash_session_id,
-            payment_method_id=payment.payment_method_id,
-            pos_terminal_id=payment.pos_terminal_id,
-            usuario_id=payment.usuario_id,
-            monto=payment.monto,
-            monto_recibido=payment.monto_recibido,
-            vuelto=payment.vuelto,
-            numero_operacion=payment.numero_operacion,
-            codigo_autorizacion=payment.codigo_autorizacion,
-            referencia_transferencia=payment.referencia_transferencia,
-            cancellation_reason_id=payment.cancellation_reason_id,
-            cancelacion_detalle=payment.cancelacion_detalle,
-            anulado=payment.anulado,
-            anulado_en=payment.anulado_en,
-            anulado_por=payment.anulado_por,
-            created_at=payment.created_at,
-            updated_at=payment.updated_at,
-        )
 
 
 class PaymentVoidRequest(BaseModel):

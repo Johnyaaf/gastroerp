@@ -86,6 +86,7 @@ class OrderDetail:
     order: Order
     items: list[OrderItem]
     modifiers_by_item: dict[uuid.UUID, list[OrderItemModifierDetail]]
+    payments: list[Payment]
 
 
 # --------------------------------------------------------------------------
@@ -783,4 +784,13 @@ async def get_order_detail(session: AsyncSession, actor: AuthContext, order_id: 
                 OrderItemModifierDetail(modifier_id=row.modifier_id, precio_adicional=row.precio_adicional)
             )
 
-    return OrderDetail(order=order, items=items, modifiers_by_item=modifiers_by_item)
+    # 08_MODULE_03_CAJA_SPEC.md v1.5 §H (gap real encontrado al cerrar el
+    # Incremento 3 de Módulo 03): activos Y anulados, mismo criterio que
+    # items[] (siempre presente, nunca omitido) — el frontend necesita ver
+    # ambos para distinguirlos sin una llamada aparte.
+    payments_stmt = (
+        select(Payment).where(Payment.order_id == order.id).order_by(Payment.created_at)
+    )
+    payments = list((await session.execute(payments_stmt)).scalars().all())
+
+    return OrderDetail(order=order, items=items, modifiers_by_item=modifiers_by_item, payments=payments)
