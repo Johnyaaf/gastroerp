@@ -1,6 +1,6 @@
 # GastroERP — Módulo 03: Caja / Cobros / Cierre (Backend)
 
-**Versión:** 1.4 — cancel_order bloqueado por pagos activos (opcion a elegida)
+**Versión:** 1.5 — FINAL backend, con payments[] agregado a OrderDetailResponse
 **Depende de:** `AUDITORIA_MODULO_03_CAJA.md` v0.3 (cerrada, D1-D8
 resueltas), `06_MODULE_02_SPEC.md` v1.5, `02_ARCHITECTURE.md`,
 `03_DATABASE.md`.
@@ -247,6 +247,19 @@ POST   /api/v1/orders/{id}/payments                 (payments.create)
 POST   /api/v1/orders/{id}/payments/{payment_id}/void  (payments.void o payments.void_after_close, según §F.5)
 POST   /api/v1/orders/{id}/close                    (orders.close)
 ```
+
+**Corrección — gap real encontrado al cerrar el Incremento 3:**
+`OrderDetailResponse` (Módulo 02, `GET /orders/{id}`, `POST /orders`,
+`POST /orders/{id}/cancel`) debe extenderse con `payments:
+list[PaymentResponse]`, igual que ya incluye `items[]`. Sin esto, el
+frontend de Caja no tiene forma de listar (y por lo tanto anular) los
+pagos de una orden fuera del momento exacto en que se creó cada uno — un
+refresh de página o un segundo dispositivo pierden el `payment_id`
+necesario para `POST .../payments/{payment_id}/void`. No se agrega un
+endpoint separado (`GET /orders/{id}/payments`) — se extiende la
+respuesta ya existente, misma simetría que `items[]`. Es una modificación
+puntual al schema de respuesta de un endpoint del Módulo 02, no una tabla
+ni una regla de negocio nueva.
 
 `GET /cash-registers` sigue el patrón CRUD estándar del Módulo 01
 (`payment_methods`/`kitchen_stations`) — mismo formulario en drawer, mismo
