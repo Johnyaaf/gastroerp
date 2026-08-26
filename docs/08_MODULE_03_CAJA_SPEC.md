@@ -1,6 +1,6 @@
 # GastroERP — Módulo 03: Caja / Cobros / Cierre (Backend)
 
-**Versión:** 1.0 — CODE-READY
+**Versión:** 1.2 — CRUD de cash_registers agregado (gap real post-Incremento 1), 10 permisos
 **Depende de:** `AUDITORIA_MODULO_03_CAJA.md` v0.3 (cerrada, D1-D8
 resueltas), `06_MODULE_02_SPEC.md` v1.5, `02_ARCHITECTURE.md`,
 `03_DATABASE.md`.
@@ -178,10 +178,11 @@ anular un pago de una orden cerrada ya es una acción restringida (§G).
 
 ## G. Permisos (RBAC)
 
-8 códigos nuevos (**corregido: eran 7, esta ronda de cierre agrega uno
-más**), con el mismo criterio de escalamiento por severidad ya usado en
-Módulo 02 para la cancelación de ítems (`order_items.manage` vs.
-`order_items.cancel_in_progress`):
+10 códigos (**corregido: eran 8, se agregan `cash_registers.view` y
+`cash_registers.manage`** — gap real encontrado al cerrar el Incremento
+1: sin ellos, no existe ninguna vía de crear una caja real, y
+`POST /cash-sessions` queda inutilizable en producción), con el mismo
+criterio de escalamiento por severidad ya usado en Módulo 02:
 
 | Código | Acción |
 |---|---|
@@ -193,22 +194,18 @@ Módulo 02 para la cancelación de ítems (`order_items.manage` vs.
 | `payments.void` | Anular un pago de una orden que **todavía no está `cerrada`** (sigue acumulando pagos parciales en `servida`) |
 | `payments.void_after_close` | **Nuevo, escalado.** Anular un pago de una orden que **ya está `cerrada`** — esto reabre la orden a `servida` (§E/§F.5), es la acción más sensible del módulo: deshace un cierre que un cajero o garzón ya había completado. **Exclusivo de ADMIN, ni siquiera GERENTE** — decisión explícita del Product Owner, distinta al resto de las anulaciones sensibles del sistema (que hasta ahora siempre incluían GERENTE). |
 | `orders.close` | Cerrar una orden (`servida → cerrada`) |
+| `cash_registers.view` | **Nuevo, gap real encontrado al cerrar el Incremento 1.** Ver cajas configuradas de un local. |
+| `cash_registers.manage` | **Nuevo.** Crear, editar y desactivar cajas — sin esto, `POST /cash-sessions` es inutilizable en producción (no hay ninguna caja real que abrir). |
 
 **Preset propuesto por rol** (mismo criterio de siembra ya establecido):
 
 | Rol | Permisos |
 |---|---|
-| ADMIN | Los 8 |
-| GERENTE | Los 7 restantes — **sin `payments.void_after_close`** |
-| CAJERO | `cash_sessions.open, cash_sessions.close, cash_sessions.view, cash_sessions.manage_movements, payments.create, orders.close` — sin ningún permiso de anulación de pago |
-| GARZÓN | `payments.create, orders.close, cash_sessions.view` — propuesto, confirmar en revisión, ver nota abajo |
+| ADMIN | Los 10 |
+| GERENTE | Los 9 restantes — **sin `payments.void_after_close`** |
+| CAJERO | `cash_registers.view, cash_sessions.open, cash_sessions.close, cash_sessions.view, cash_sessions.manage_movements, payments.create, orders.close` — sin ningún permiso de anulación de pago, sin `cash_registers.manage` |
+| GARZÓN | `payments.create, orders.close, cash_sessions.view` — propuesto, confirmado en la ronda anterior |
 | COCINA, BODEGA | Ninguno |
-
-**Nota sobre el preset de GARZÓN:** D5 confirma que puede cobrar, pero no
-se especificó si también abre/cierra turno o gestiona movimientos
-manuales — propuse que no, coherente con que "cajero" y "garzón" siguen
-siendo roles conceptualmente distintos aunque compartan la capacidad de
-cobrar. Ajustable al aprobar.
 
 ---
 
@@ -217,15 +214,25 @@ esos se verifican contra OpenAPI real después de implementado, mismo
 proceso que Módulo 02)
 
 ```
+GET    /api/v1/cash-registers                      (cash_registers.view)
+POST   /api/v1/cash-registers                       (cash_registers.manage)
+PATCH  /api/v1/cash-registers/{id}                    (cash_registers.manage)
+POST   /api/v1/cash-registers/{id}/activate
+POST   /api/v1/cash-registers/{id}/deactivate
 POST   /api/v1/cash-sessions                       (cash_sessions.open)
 POST   /api/v1/cash-sessions/{id}/close             (cash_sessions.close)
 GET    /api/v1/cash-sessions                        (cash_sessions.view)
 GET    /api/v1/cash-sessions/{id}
 POST   /api/v1/cash-sessions/{id}/movements         (cash_sessions.manage_movements)
 POST   /api/v1/orders/{id}/payments                 (payments.create)
-POST   /api/v1/orders/{id}/payments/{payment_id}/void  (payments.void)
+POST   /api/v1/orders/{id}/payments/{payment_id}/void  (payments.void o payments.void_after_close, según §F.5)
 POST   /api/v1/orders/{id}/close                    (orders.close)
 ```
+
+`GET /cash-registers` sigue el patrón CRUD estándar del Módulo 01
+(`payment_methods`/`kitchen_stations`) — mismo formulario en drawer, mismo
+patrón de activar/desactivar. No es una pantalla nueva desde cero, es el
+mismo componente reutilizado con otra entidad.
 
 ---
 
@@ -323,7 +330,7 @@ pago concurrente con anulación de orden en paralelo.
 
 ## M. Datos semilla
 
-Ninguno nuevo más allá de agregar los 7 permisos al catálogo global (con
+Ninguno nuevo más allá de agregar los 8 permisos al catálogo global (con
 sincronización a ADMIN de empresas existentes, regla ya establecida).
 
 ---
@@ -333,9 +340,14 @@ sincronización a ADMIN de empresas existentes, regla ya establecida).
 1. `cash_registers` + `cash_sessions` + `cash_movements`: modelo,
    migración, apertura/cierre de turno con concurrencia protegida,
    movimientos manuales, permisos de este bloque, tests.
-2. `payments`: modelo, migración, registrar pago (con cálculo de vuelto
-   server-side), validación de cuadre, `orders.close` (con el bloqueo de
-   cuadre exacto), activación de `tables.estado = en_pago`, tests.
+2. **CRUD de `cash_registers`** (gap real encontrado al cerrar el
+   Incremento 1 — sin esto, `POST /cash-sessions` es inutilizable en
+   producción): `cash_registers.view`/`.manage`, patrón CRUD estándar
+   del Módulo 01, va primero en este incremento porque todo lo demás
+   depende de que exista al menos una caja real. Luego: `payments`:
+   modelo, migración, registrar pago (con cálculo de vuelto server-side),
+   validación de cuadre, `orders.close` (con el bloqueo de cuadre exacto),
+   activación de `tables.estado = en_pago`, tests.
 3. Anulación de pago (con motivo, reversión automática `cerrada→servida`
    cuando corresponda), permisos restringidos, tests.
 4. Frontend de Caja — se especifica aparte después de validar los 3
