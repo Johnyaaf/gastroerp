@@ -19,6 +19,10 @@ Módulo 03:
   `payments.void_after_close` y `orders.close` se agregan al catálogo en
   este incremento (sembrados igual, sin caso de uso real todavía) pero
   ningún endpoint los exige hasta el Incremento 2.
+- Incremento 2 (parcial — CRUD de cash_registers): `cash_registers.view`/
+  `.manage` (08_MODULE_03_CAJA_SPEC.md v1.2 §G, gap real encontrado al
+  cerrar el Incremento 1 — sin esto no existía ninguna vía de crear una
+  caja real).
 """
 
 from dataclasses import dataclass
@@ -140,6 +144,15 @@ PERMISSIONS_CATALOG: tuple[PermissionDef, ...] = (
         "Anular un pago de una orden ya cerrada (reabre la orden a servida, exclusivo ADMIN)",
     ),
     PermissionDef("orders.close", "caja.payments", "Cerrar una orden (servida -> cerrada)"),
+    # --- Módulo 03, Incremento 2 (parcial): CRUD de cash_registers -------
+    PermissionDef(
+        "cash_registers.view", "caja.cash_registers", "Ver cajas configuradas de un local"
+    ),
+    PermissionDef(
+        "cash_registers.manage",
+        "caja.cash_registers",
+        "Crear, editar y desactivar cajas",
+    ),
 )
 
 PERMISSION_CODES: frozenset[str] = frozenset(p.code for p in PERMISSIONS_CATALOG)
@@ -223,19 +236,23 @@ _CASH_SESSIONS_ALL_PERMISSIONS = (
     "cash_sessions.manage_movements",
 )
 
-# GERENTE (§G): los 7 permisos de Caja restantes — sin
+# GERENTE (§G): los 9 permisos de Caja restantes (de los 10 totales) — sin
 # `payments.void_after_close` (exclusivo ADMIN, decisión explícita del
 # Product Owner, distinta al resto de anulaciones sensibles del sistema).
 _CAJA_GERENTE_PERMISSIONS = (
+    "cash_registers.view",
+    "cash_registers.manage",
     *_CASH_SESSIONS_ALL_PERMISSIONS,
     "payments.create",
     "payments.void",
     "orders.close",
 )
 
-# CAJERO (§G): abre/cierra turno, gestiona movimientos, cobra y cierra
-# órdenes — sin ningún permiso de anulación de pago.
+# CAJERO (§G): ve cajas (sin crearlas/editarlas), abre/cierra turno,
+# gestiona movimientos, cobra y cierra órdenes — sin ningún permiso de
+# anulación de pago, sin `cash_registers.manage`.
 _CAJA_CAJERO_PERMISSIONS = (
+    "cash_registers.view",
     *_CASH_SESSIONS_ALL_PERMISSIONS,
     "payments.create",
     "orders.close",

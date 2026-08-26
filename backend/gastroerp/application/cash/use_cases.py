@@ -30,11 +30,14 @@ from gastroerp.application.auth.context import AuthContext
 from gastroerp.application.cash.dto import (
     CloseCashSessionInput,
     CreateCashMovementInput,
+    CreateCashRegisterInput,
     OpenCashSessionInput,
+    UpdateCashRegisterInput,
 )
 from gastroerp.application.cash.shared import (
     get_cash_register_in_scope,
     get_cash_session_or_404,
+    get_location_in_scope,
     write_cash_audit,
 )
 from gastroerp.domain.cash.calculations import (
@@ -91,6 +94,7 @@ async def open_cash_session(
         session,
         actor,
         accion="cash_session.open",
+        modulo="caja.cash_sessions",
         entidad="cash_session",
         entidad_id=cash_session.id,
         valor_anterior=None,
@@ -159,6 +163,7 @@ async def close_cash_session(
         session,
         actor,
         accion="cash_session.close",
+        modulo="caja.cash_sessions",
         entidad="cash_session",
         entidad_id=cash_session.id,
         valor_anterior=None,
@@ -244,3 +249,139 @@ async def list_cash_sessions(
     stmt = joined.where(*filters).order_by(CashSession.abierta_en.desc()).limit(limit).offset(offset)
     sessions = list((await session.execute(stmt)).scalars().all())
     return sessions, total
+
+
+# --------------------------------------------------------------------------
+# CRUD de cash_registers (§H, gap real encontrado al cerrar el Incremento 1:
+# sin esto no existía ninguna vía de crear una caja real, y
+# `POST /cash-sessions` quedaba inutilizable en producción). Mismo patrón
+# CRUD estándar de `application/tables/use_cases.py` (location-scoped,
+# activar/desactivar como acciones separadas).
+# --------------------------------------------------------------------------
+
+
+async def list_cash_registers(
+    session: AsyncSession,
+    actor: AuthContext,
+    location_id: uuid.UUID | None = None,
+    *,
+    limit: int,
+    offset: int,
+) -> tuple[list[CashRegister], int]:
+    filters = [CashRegister.company_id == actor.company_id]
+    if not actor.is_admin:
+        filters.append(CashRegister.location_id.in_(actor.location_ids))
+    if location_id is not None:
+        filters.append(CashRegister.location_id == location_id)
+
+    total = (
+        await session.execute(select(func.count()).select_from(CashRegister).where(*filters))
+    ).scalar_one()
+    stmt = (
+        select(CashRegister).where(*filters).order_by(CashRegister.nombre).limit(limit).offset(offset)
+    )
+    registers = list((await session.execute(stmt)).scalars().all())
+    return registers, total
+
+
+async def create_cash_register(
+    session: AsyncSession, actor: AuthContext, data: CreateCashRegisterInput, ip: str | None = None
+) -> CashRegister:
+    location = await get_location_in_scope(session, actor, data.location_id)
+    if not data.nombre.strip():
+        raise ValidationError("El nombre es obligatorio")
+
+    register = CashRegister(
+        id=uuid.uuid4(),
+        company_id=location.company_id,
+        location_id=location.id,
+        nombre=data.nombre,
+        activo=True,
+    )
+    session.add(register)
+    await session.flush()
+
+    await write_cash_audit(
+        session,
+        actor,
+        accion="cash_register.create",
+        modulo="caja.cash_registers",
+        entidad="cash_register",
+        entidad_id=register.id,
+        valor_anterior=None,
+        valor_nuevo={"nombre": register.nombre, "location_id": str(location.id)},
+        ip=ip,
+    )
+    await session.commit()
+    return register
+
+
+async def update_cash_register(
+    session: AsyncSession,
+    actor: AuthContext,
+    register_id: uuid.UUID,
+    data: UpdateCashRegisterInput,
+    ip: str | None = None,
+) -> CashRegister:
+    register = await get_cash_register_in_scope(session, actor, register_id)
+    valor_anterior = {"nombre": register.nombre}
+
+    if data.nombre is not None:
+        if not data.nombre.strip():
+            raise ValidationError("El nombre es obligatorio")
+        register.nombre = data.nombre
+
+    valor_nuevo = {"nombre": register.nombre}
+    await write_cash_audit(
+        session,
+        actor,
+        accion="cash_register.update",
+        modulo="caja.cash_registers",
+        entidad="cash_register",
+        entidad_id=register.id,
+        valor_anterior=valor_anterior,
+        valor_nuevo=valor_nuevo,
+        ip=ip,
+    )
+    await session.commit()
+    return register
+
+
+async def deactivate_cash_register(
+    session: AsyncSession, actor: AuthContext, register_id: uuid.UUID, ip: str | None = None
+) -> CashRegister:
+    register = await get_cash_register_in_scope(session, actor, register_id)
+    register.activo = False
+    await write_cash_audit(
+        session,
+        actor,
+        accion="cash_register.deactivate",
+        modulo="caja.cash_registers",
+        entidad="cash_register",
+        entidad_id=register.id,
+        valor_anterior={"activo": True},
+        valor_nuevo={"activo": False},
+        ip=ip,
+    )
+    await session.commit()
+    return register
+
+
+async def activate_cash_register(
+    session: AsyncSession, actor: AuthContext, register_id: uuid.UUID, ip: str | None = None
+) -> CashRegister:
+    register = await get_cash_register_in_scope(session, actor, register_id)
+    register.activo = True
+    await write_cash_audit(
+        session,
+        actor,
+        accion="cash_register.activate",
+        modulo="caja.cash_registers",
+        entidad="cash_register",
+        entidad_id=register.id,
+        valor_anterior={"activo": False},
+        valor_nuevo={"activo": True},
+        ip=ip,
+    )
+    await session.commit()
+    return register

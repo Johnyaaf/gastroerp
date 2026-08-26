@@ -19,3 +19,14 @@ class CreateCashMovementInput:
     tipo: str
     monto: Decimal
     motivo: str
+
+
+@dataclass(frozen=True)
+class CreateCashRegisterInput:
+    location_id: uuid.UUID
+    nombre: str
+
+
+@dataclass(frozen=True)
+class UpdateCashRegisterInput:
+    nombre: str | None = None

@@ -8,6 +8,23 @@ from gastroerp.application.auth.context import AuthContext
 from gastroerp.domain.audit.models import AuditLog
 from gastroerp.domain.cash.models import CashRegister, CashSession
 from gastroerp.domain.errors import ForbiddenError, NotFoundError
+from gastroerp.domain.locations.models import Location
+
+
+async def get_location_in_scope(
+    session: AsyncSession, actor: AuthContext, location_id: uuid.UUID
+) -> Location:
+    """Empresa distinta -> 404. Misma empresa pero fuera de `user_locations`
+    -> 403. ADMIN sin restricción — mismo criterio que
+    `application/tables/use_cases.py::_assert_location_in_company` (cada
+    módulo repite este helper localmente, mismo patrón ya establecido en
+    tables/kitchen_stations/orders en vez de compartir uno cruzado)."""
+    location = await session.get(Location, location_id)
+    if location is None or location.company_id != actor.company_id:
+        raise NotFoundError("Local no encontrado")
+    if not actor.can_access_location(location.id):
+        raise ForbiddenError("No tiene acceso a este local")
+    return location
 
 
 async def get_cash_register_in_scope(
@@ -46,6 +63,7 @@ async def write_cash_audit(
     actor: AuthContext,
     *,
     accion: str,
+    modulo: str,
     entidad: str,
     entidad_id: uuid.UUID,
     valor_anterior: dict | None,
@@ -58,7 +76,7 @@ async def write_cash_audit(
             company_id=actor.company_id,
             usuario_id=actor.user_id,
             accion=accion,
-            modulo="caja.cash_sessions",
+            modulo=modulo,
             entidad=entidad,
             entidad_id=entidad_id,
             valor_anterior=valor_anterior,
