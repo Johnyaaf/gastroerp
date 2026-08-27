@@ -1,7 +1,7 @@
 # GastroERP — Módulo 03: Frontend de Caja (Auditoría + Especificación)
 
-**Versión:** 2.0 — reemplaza la v1.0 anterior, que quedó parcialmente
-obsoleta tras el ajuste de backend del commit `61748e0`.
+**Versión:** 2.1 — CODE-READY. Decisión de navegación y los 5 contratos
+de verificación técnica, todos confirmados con evidencia real.
 **Depende de:** `08_MODULE_03_CAJA_SPEC.md` v1.6, `07_FRONTEND_MODULE_02_SPEC.md`
 v1.1.
 **No autoriza desarrollo.** Documento de trabajo para tu revisión.
@@ -129,15 +129,21 @@ Cierre de turno
 Ya descrito en el flujo. Si no hay cajas: mensaje + CTA condicionado a
 permiso, no un error genérico.
 
-### 7.2 Gestión de cajas (CRUD, nuevo — resuelve la nota abierta de la v1.0)
-Patrón estándar del Módulo 01 (`DataTable`+`Drawer`, activar/desactivar).
-**Decisión de ubicación en la navegación: ver sección 12 (decisiones
-pendientes)** — no la resuelvo yo, es una pregunta de arquitectura de
-navegación, no de negocio, pero prefiero que la confirmes.
+### 7.2 Gestión de cajas (CRUD)
+**CERRADO (Opción A):** vive en el panel administrativo del Módulo 01,
+junto a Locales y Medios de pago — mismo patrón de configuración de baja
+frecuencia ya establecido. Patrón estándar (`DataTable`+`Drawer`,
+activar/desactivar). Formulario de creación de 2 campos únicamente
+(confirmado): `location_id`, `nombre` (1-100 caracteres) — **no pide
+fondo inicial**, eso se ingresa recién al abrir el turno.
 
 ### 7.3 Panel de cobro (dentro de `OrdenPosPage`)
 Ya descrito. Propina **siempre visualmente separada** de la venta —
-nunca sumada al total mostrado como "cuadre":
+nunca sumada al total mostrado como "cuadre". **Contrato confirmado:**
+la propina se envía en el mismo `POST /orders/{id}/payments`, campo
+`propina` (opcional, default `"0"`, `>= 0` o 422), junto a
+`cash_session_id`, `payment_method_id`, `monto_recibido`. No hay
+endpoint ni permiso separado — un solo formulario, un solo submit:
 ```
 Venta:            $20.000
 Pagos registrados: $20.000
@@ -145,6 +151,9 @@ Saldo pendiente:        $0
 ────────────────────────
 Propina (informativo, no afecta el cuadre): $2.000
 ```
+Cada `PaymentResponse` trae su propio campo `propina` — el panel puede
+mostrar la propina de cada pago individual, no solo el total de la orden
+(`orders.propina_total`, la suma de las propinas activas).
 
 ### 7.4 Anulación de pago
 Igual que la v1.0 de este documento — botón condicionado a
@@ -156,7 +165,14 @@ Lista de movimientos del turno (`GET .../movements`), botón agregar
 
 ### 7.6 Cierre de turno
 Formulario de `efectivo_contado` + desglose real de pagos/movimientos
-(los 2 endpoints nuevos) antes de confirmar — no un resumen ciego.
+(`GET .../payments`, `GET .../movements`, ambos `Page[T]` estándar,
+`limit`/`offset`) antes de confirmar — no un resumen ciego. **Confirmado:
+no existe un endpoint que agregue el total de propinas del turno** — el
+frontend suma client-side sobre los `items[].propina` de
+`GET .../payments` (decisión explícita del backend documentada, no un
+gap a resolver: se decidió no construir un DTO de resumen agregado
+nuevo). Mismo criterio para separar visualmente propinas del cálculo de
+`efectivo_esperado`/`diferencia`, que el backend ya calcula sin ellas.
 
 ### 7.7 Historial de turnos
 Lista paginada de `cash_sessions` (filtros: `cash_register_id`,
@@ -178,8 +194,16 @@ abre/gestiona turno, COCINA/BODEGA ninguno.
 ## 9. Errores y concurrencia
 
 Mismo esquema ya establecido: `{"detail": "..."}` uniforme, ninguna
-operación optimista, 409 en conflictos de turno/cierre duplicado, 422 en
-cuadre no exacto (shape exacto — ver sección 13, verificación técnica).
+operación optimista, 409 en conflictos de turno/cierre duplicado.
+**Confirmado — 422 de cuadre no exacto, texto plano interpolado, no
+estructurado:**
+```json
+{"detail": "Faltan $6000 para cuadrar el total de la orden"}
+{"detail": "Hay un excedente de $2000 sobre el total de la orden"}
+```
+El frontend muestra el `detail` directo (ya es legible en español, mismo
+patrón que todo el sistema) — no intenta parsear el monto del string para
+recalcularlo, solo lo despliega tal cual.
 
 ---
 
@@ -201,69 +225,41 @@ que el Módulo 02 ya usa. Ningún componente de órdenes se duplica.
 
 ---
 
-## 12. Decisiones pendientes del Product Owner (solo las que realmente
-necesito)
+## 12. Decisión del Product Owner — CERRADA
 
-**Única decisión real de negocio/UX que queda abierta:** ¿dónde vive la
-pantalla de gestión de cajas (`cash_registers` CRUD, sección 7.2) en la
-navegación — dentro del modo POS (junto a "Caja"), o en el panel
-administrativo del Módulo 01 (junto a Locales/Medios de pago, que ya
-siguen ese patrón de configuración)? Ambas son razonables: es
-configuración de baja frecuencia (favorece Módulo 01) pero conceptualmente
-pertenece a Caja (favorece modo POS). Recomiendo el panel administrativo
-del Módulo 01, mismo criterio que ya aplica a `payment_methods`/
-`pos_terminals` — no invento una tercera ubicación de navegación.
-
-Ninguna otra decisión de negocio queda abierta — todo lo demás (propina
-separada del cuadre, descuentos de solo lectura, historial simple, sin
-cajas por defecto) ya viene resuelto por el ajuste de backend que
-describiste.
+**CRUD de cajas: Opción A confirmada.** Vive en el panel administrativo
+del Módulo 01, junto a Locales y Medios de pago. Sin ninguna otra
+decisión de negocio abierta.
 
 ---
 
-## 13. Verificación técnica — NO decisión de producto (para mandar a
-Codex antes de autorizar)
+## 13. Contratos técnicos — TODOS CONFIRMADOS con evidencia real
 
-1. **¿Dónde se envía la propina?** ¿`POST /orders/{id}/payments` acepta
-   un campo de propina en el mismo body del pago, o existe un mecanismo
-   separado? Sin esto no se puede construir el panel de cobro (sección
-   7.3) con certeza.
-2. **Shape exacto del 422 de cuadre no exacto** en `POST /orders/{id}/close`
-   — ¿informa el saldo pendiente/excedente de forma estructurada, o es
-   `{"detail": "texto"}` genérico?
-3. **¿La propina se puede visualizar por pago/medio de pago?** (lo pediste
-   explícitamente como "cuando el backend lo permita") — confirmar si
-   `PaymentResponse` incluye un campo de propina por pago, o si
-   `propina_total` es exclusivamente agregado a nivel de orden.
-4. **Contenido exacto de `GET /cash-sessions/{id}/payments` y
-   `/movements`** — confirmar los campos reales de cada uno para tipar el
-   cliente API sin adivinar.
-5. **Campos reales del CRUD de `cash_registers`** (nombre, ¿algo más?) —
-   para el formulario de creación de la sección 7.2.
+1. **Propina:** campo `propina` en el mismo `POST /orders/{id}/payments`
+   (opcional, default `"0"`, `>= 0`). Sin endpoint ni permiso aparte.
+2. **422 de cuadre:** texto plano interpolado,
+   `{"detail": "Faltan $<monto> para cuadrar..."}` /
+   `{"detail": "Hay un excedente de $<monto>..."}`.
+3. **Propina por pago Y por orden:** `PaymentResponse.propina` (cada
+   pago) + `OrderResponse.propina_total` (suma de pagos activos). Sin
+   agregado de turno/período server-side — se suma client-side.
+4. **`GET /cash-sessions/{id}/payments`** → `Page[PaymentResponse]`
+   (campos completos listados arriba). **`GET /cash-sessions/{id}/movements`**
+   → `Page[CashMovementResponse]` (`id, cash_session_id, tipo, monto,
+   motivo, usuario_id, created_at`). Ambos paginados estándar.
+5. **`POST /cash-registers`:** body de 2 campos (`location_id`,
+   `nombre`), sin fondo inicial.
+
+**CODE-READY: SÍ.** Sin decisiones de negocio pendientes, sin contratos
+sin verificar. Listo para autorizar a Codex.
 
 ---
 
 ## Resumen de esta entrega
 
-1. **Qué está realmente disponible:** todo el backend de Caja, incluidos
-   los 2 endpoints nuevos de desglose y el CRUD completo de cajas — nada
-   bloqueante a nivel de arquitectura.
-2. **Pantallas propuestas:** apertura de turno (con estado vacío de "sin
-   cajas"), gestión de cajas (CRUD), panel de cobro integrado a la orden,
-   anulación de pago, movimientos de turno, cierre de turno con desglose,
-   historial simple.
-3. **Reutiliza de Módulos 01/02:** casi toda la infraestructura — auth,
-   permisos, cliente API, componentes base, `OrdenPosPage` extendido (no
-   duplicado).
-4. **Componentes nuevos:** `CashSessionContext`, CRUD de cajas,
-   `PaymentPanel`, `CashSessionSummary`.
-5. **Gaps:** ninguno bloqueante de arquitectura — los 5 puntos de la
-   sección 13 son de verificación de contrato, no de diseño.
-6. **Decisión que necesito de vos:** una sola (sección 12) — dónde vive
-   la navegación del CRUD de cajas.
-7. **Verificación técnica pendiente:** los 5 puntos de la sección 13,
-   ninguno requiere otra ronda de auditoría — se resuelven con un solo
-   prompt de verificación a Codex.
-8. **¿Queda listo para autorizar a Codex una vez resuelto esto?** Sí —
-   con tu respuesta a la sección 12 y la verificación de la sección 13,
-   este documento pasa a Code-Ready sin necesidad de una tercera ronda.
+Todo cerrado — CRUD de cajas en el panel del Módulo 01, propina como
+campo del mismo `POST .../payments`, error de cuadre con texto plano
+interpolado, ambos endpoints de desglose confirmados campo por campo, y
+formulario de caja de solo 2 campos. **Sin nada pendiente.** El
+documento queda **Code-Ready**, listo para el prompt de autorización a
+Codex.
