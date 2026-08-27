@@ -19,6 +19,7 @@ from gastroerp.api.v1 import (
     categories,
     companies,
     health,
+    ingredients,
     kitchen_stations,
     locations,
     modifier_groups,
@@ -28,6 +29,7 @@ from gastroerp.api.v1 import (
     products,
     roles,
     tables,
+    units_of_measure,
     users,
 )
 from gastroerp.core.config import get_settings
@@ -72,3 +74,5 @@ gastroerp.include_router(orders.router, prefix="/api/v1")
 gastroerp.include_router(cash_registers.router, prefix="/api/v1")
 gastroerp.include_router(cash_sessions.router, prefix="/api/v1")
 gastroerp.include_router(payments.router, prefix="/api/v1")
+gastroerp.include_router(units_of_measure.router, prefix="/api/v1")
+gastroerp.include_router(ingredients.router, prefix="/api/v1")

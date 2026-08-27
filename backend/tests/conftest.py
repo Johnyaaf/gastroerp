@@ -32,12 +32,14 @@ from gastroerp.domain.cash.models import CashRegister
 from gastroerp.domain.categories.models import Category
 from gastroerp.domain.companies.models import Company
 from gastroerp.domain.companies.validators import compute_check_digit
+from gastroerp.domain.ingredients.models import Ingredient
 from gastroerp.domain.kitchen_stations.models import KitchenStation
 from gastroerp.domain.locations.models import Location
 from gastroerp.domain.payment_methods.models import PaymentMethod
 from gastroerp.domain.products.models import Product
 from gastroerp.domain.roles.models import Role
 from gastroerp.domain.tables.models import Table
+from gastroerp.domain.units_of_measure.models import UnitOfMeasure
 from gastroerp.domain.users.models import User, UserLocation
 from gastroerp.infrastructure.db.seed import (
     seed_cancellation_reasons,
@@ -221,6 +223,41 @@ async def make_payment_method(
     session.add(payment_method)
     await session.flush()
     return payment_method
+
+
+async def make_unit_of_measure(
+    session: AsyncSession, company: Company, *, nombre: str = "kg", activo: bool = True
+) -> UnitOfMeasure:
+    unit = UnitOfMeasure(id=uuid.uuid4(), company_id=company.id, nombre=nombre, activo=activo)
+    session.add(unit)
+    await session.flush()
+    return unit
+
+
+async def make_ingredient(
+    session: AsyncSession,
+    company: Company,
+    location: Location,
+    unit: UnitOfMeasure,
+    *,
+    nombre: str = "Tomate",
+    stock_minimo: Decimal = Decimal("0"),
+    activo: bool = True,
+) -> Ingredient:
+    ingredient = Ingredient(
+        id=uuid.uuid4(),
+        company_id=company.id,
+        location_id=location.id,
+        nombre=nombre,
+        unit_of_measure_id=unit.id,
+        stock_actual=Decimal("0"),
+        costo_promedio_ponderado=Decimal("0"),
+        stock_minimo=stock_minimo,
+        activo=activo,
+    )
+    session.add(ingredient)
+    await session.flush()
+    return ingredient
 
 
 async def get_cancellation_reason(session: AsyncSession, *, codigo: str = "otro") -> CancellationReason:

@@ -23,6 +23,14 @@ Módulo 03:
   `.manage` (08_MODULE_03_CAJA_SPEC.md v1.2 §G, gap real encontrado al
   cerrar el Incremento 1 — sin esto no existía ninguna vía de crear una
   caja real).
+
+Módulo 04:
+- Incremento 1: `units_of_measure`, `ingredients` (10_MODULE_04_SPEC.md §F).
+  Los 9 códigos del catálogo propuesto se siembran ahora (mismo criterio ya
+  usado en Módulo 03: sembrar el catálogo completo aunque el caso de uso
+  llegue después), pero el preset por rol de `recipes.*`/`inventory.*`/
+  `inventory_counts.manage` queda sin cerrar — la spec no lo definía, y no
+  hay endpoint real que los exija todavía.
 """
 
 from dataclasses import dataclass
@@ -153,6 +161,45 @@ PERMISSIONS_CATALOG: tuple[PermissionDef, ...] = (
         "caja.cash_registers",
         "Crear, editar y desactivar cajas",
     ),
+    # --- Módulo 04, Incremento 1: units_of_measure, ingredients ----------
+    # 10_MODULE_04_SPEC.md §F sembraba el catálogo completo de 9 códigos
+    # aunque solo 4 tienen caso de uso real en este incremento (mismo
+    # criterio ya usado en Módulo 03 Incremento 1 con payments.*/orders.close).
+    # recipes.*/inventory.*/inventory_counts.manage quedan en el catálogo
+    # (ADMIN los recibe automático vía _ALL_PERMISSION_CODES) pero SIN
+    # asignación a ningún otro rol todavía — no hay endpoint real que los
+    # exija hasta los Incrementos 2/3, y el preset de esos roles para esas
+    # acciones no está cerrado en la spec (a diferencia de payments.*, que
+    # sí tenía su preset ya definido en 08_MODULE_03_CAJA_SPEC.md §G).
+    PermissionDef(
+        "ingredients.view", "inventory.ingredients", "Ver ingredientes de un local"
+    ),
+    PermissionDef(
+        "ingredients.manage",
+        "inventory.ingredients",
+        "Crear, editar y desactivar ingredientes",
+    ),
+    PermissionDef(
+        "units_of_measure.view", "inventory.units_of_measure", "Ver unidades de medida"
+    ),
+    PermissionDef(
+        "units_of_measure.manage",
+        "inventory.units_of_measure",
+        "Crear, editar y desactivar unidades de medida",
+    ),
+    PermissionDef("recipes.view", "inventory.recipes", "Ver recetas de productos"),
+    PermissionDef(
+        "recipes.manage", "inventory.recipes", "Crear nuevas versiones de recetas"
+    ),
+    PermissionDef("inventory.view", "inventory.movements", "Ver movimientos de inventario"),
+    PermissionDef(
+        "inventory.adjust",
+        "inventory.movements",
+        "Registrar ajustes manuales de stock (acción sensible)",
+    ),
+    PermissionDef(
+        "inventory_counts.manage", "inventory.counts", "Registrar conteos físicos de inventario"
+    ),
 )
 
 PERMISSION_CODES: frozenset[str] = frozenset(p.code for p in PERMISSIONS_CATALOG)
@@ -182,6 +229,8 @@ _OPERATIONAL_VIEW_PERMISSIONS = (
     "pos_terminals.view",
     "products.view",
     "modifier_groups.view",
+    "ingredients.view",
+    "units_of_measure.view",
 )
 
 _OPERATIONAL_MANAGE_PERMISSIONS = (
@@ -199,6 +248,21 @@ _OPERATIONAL_MANAGE_PERMISSIONS = (
     "products.manage",
     "modifier_groups.view",
     "modifier_groups.manage",
+    "ingredients.view",
+    "ingredients.manage",
+    "units_of_measure.view",
+    "units_of_measure.manage",
+)
+
+# Módulo 04 §F (Incremento 1), decisión confirmada explícitamente por el
+# Product Owner (no estaba cerrada en 10_MODULE_04_SPEC.md v1.1): BODEGA es
+# el primer rol con un caso de uso real de "manage" — hasta ahora solo tenía
+# permisos de vista, igual que CAJERO/GARZON/COCINA (_OPERATIONAL_VIEW_PERMISSIONS).
+# Solo los 2 códigos ".manage" acá — el ".view" de cada uno ya le llega vía
+# _OPERATIONAL_VIEW_PERMISSIONS (evita duplicar el código en la tupla).
+_INVENTORY_MANAGE_PERMISSIONS = (
+    "ingredients.manage",
+    "units_of_measure.manage",
 )
 
 # Módulo 02 §G: los 7 códigos de orders/order_items, para ADMIN y GERENTE.
@@ -295,5 +359,5 @@ ROLE_PERMISSION_PRESETS: dict[str, tuple[str, ...]] = {
         *_CAJA_GARZON_PERMISSIONS,
     ),
     "COCINA": (*_OPERATIONAL_VIEW_PERMISSIONS, *_ORDERS_KITCHEN_PERMISSIONS),
-    "BODEGA": _OPERATIONAL_VIEW_PERMISSIONS,
+    "BODEGA": (*_OPERATIONAL_VIEW_PERMISSIONS, *_INVENTORY_MANAGE_PERMISSIONS),
 }
