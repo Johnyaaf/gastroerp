@@ -1,6 +1,7 @@
 # GastroERP — Módulo 04: Recetas / Inventario (Backend)
 
-**Versión:** 1.0 — CASI CODE-READY, 2 puntos pendientes de confirmación (§O)
+**Versión:** 1.1 — CODE-READY. Ambos puntos de §O cerrados (permiso
+ampliado a `recibido`, stock negativo permitido con alerta).
 **Depende de:** `AUDITORIA_MODULO_04_RECETAS_INVENTARIO.md` (D1-D4 cerradas),
 `06_MODULE_02_SPEC.md` v1.5, `08_MODULE_03_CAJA_SPEC.md` v1.6.
 **No autoriza desarrollo todavía.**
@@ -105,14 +106,25 @@ Sin cambios respecto a Fase 0.
    order_item.cantidad * (1 + merma_pct)`, descontando
    `ingredients.stock_actual` del local de la orden, bajo `SELECT FOR
    UPDATE`.
-2. **Stock insuficiente:** ver §O — pendiente de tu confirmación.
+2. **Stock insuficiente — CERRADO (opción b):** no bloquea el envío a
+   comanda. `ingredients.stock_actual` puede quedar en negativo. El
+   movimiento `VENTA_CONSUMO_RECETA` se genera igual, con
+   `stock_posterior` negativo si corresponde — es información real, no
+   se oculta ni se trunca en cero. Queda como insumo directo para el
+   reporte de varianza (categoría B) y para una futura alerta visual en
+   el frontend (no especificada aquí, corresponde al documento de
+   frontend).
 3. **Cancelación con reversión de inventario (D2), límite de permiso
-   corregido (ver hallazgo del hilo — pendiente confirmación en §O):**
-   cancelar desde `nuevo` no tiene efecto de inventario (nada se consumió
-   todavía). Cancelar desde `recibido` en adelante requiere elegir
-   explícitamente `MERMA` (no vuelve al stock) o
-   `DEVOLUCION_VENTA`/reversa (`AJUSTE_POSITIVO`, sí vuelve), con motivo
-   obligatorio del catálogo ya existente.
+   CERRADO:** cancelar desde `nuevo` no tiene efecto de inventario (nada
+   se consumió todavía) — `order_items.manage` alcanza. Cancelar desde
+   `recibido` en adelante **ya implica consumo real** (el consumo ocurre
+   exactamente en la transición `nuevo → recibido`), por lo tanto
+   requiere `order_items.cancel_in_progress` (GERENTE/ADMIN) — **este
+   permiso se amplía respecto a su alcance original del Módulo 02** (que
+   cubría solo `en_preparacion`/`listo`) para incluir también `recibido`.
+   El usuario con ese permiso elige explícitamente `MERMA` (no vuelve al
+   stock) o `DEVOLUCION_VENTA`/reversa (`AJUSTE_POSITIVO`, sí vuelve), con
+   motivo obligatorio del catálogo ya existente.
 4. **Costeo:** promedio ponderado (CPP), decisión ya cerrada desde Fase
    0, no se reabre.
 5. **Movimientos insert-only, nunca UPDATE/DELETE físico** — principio ya
@@ -181,22 +193,30 @@ pierde), mismo patrón de test que ya expuso bugs reales en Módulos 02/03.
 1. `units_of_measure` + `ingredients` (CRUD, location-scoped).
 2. `recipes` + `recipe_items` (CRUD, versionado) + FKs reales agregadas a
    las 3 columnas ya existentes.
-3. Modificación de `send_to_kitchen` (consumo real) + reversión en
-   cancelación (D2) — el incremento más delicado, toca código de Módulo
-   02 ya en producción.
+3. Modificación de `send_to_kitchen` (consumo real, permite stock
+   negativo sin bloquear) + reversión en cancelación (D2) + ampliación de
+   `order_items.cancel_in_progress` para cubrir `recibido` en adelante
+   (modificación puntual al RBAC ya existente del Módulo 02, con su
+   propio test de regresión de permisos) — el incremento más delicado,
+   toca código de Módulo 02 ya en producción.
 4. Conteo físico + ajustes manuales (categoría B, si decides incluirlo).
 5. Frontend — documento aparte, mismo patrón `0X`→`0X+1`.
 
 ---
 
-## O. Confirmación final — 2 puntos, no decido por mi cuenta
+## O. Confirmación — AMBOS PUNTOS CERRADOS
 
-**Punto 1 — límite de permiso de cancelación corregido:** ¿confirmas que
-`order_items.cancel_in_progress` se amplía para cubrir `recibido` en
-adelante (antes solo `en_preparacion`/`listo`), porque `recibido` ya
-implica consumo real de inventario con tu D2 activo?
+**Punto 1 — CERRADO.** `order_items.cancel_in_progress` se amplía para
+cubrir `recibido` en adelante (antes solo `en_preparacion`/`listo`). El
+límite de permiso pasa a coincidir exactamente con el límite de consumo
+real de inventario: `nuevo` (sin consumo, `order_items.manage` alcanza),
+`recibido` en adelante (consumo real ya ocurrido, requiere
+`cancel_in_progress`, GERENTE/ADMIN).
 
-**Punto 2 — stock insuficiente al enviar a comanda:** ¿(a) bloquear, o
-(b) permitir con alerta (mi recomendación)?
+**Punto 2 — CERRADO, opción (b).** Stock insuficiente al enviar a comanda
+**no bloquea** — se permite, el stock puede quedar negativo, y queda
+marcado/visible para corrección posterior (reporte de varianza,
+categoría B). No se interrumpe la operación real del restaurante por un
+dato de inventario potencialmente desactualizado.
 
-Con estas dos respuestas, el documento queda 100% Code-Ready.
+**CODE-READY: SÍ.** Sin decisiones de negocio pendientes.
