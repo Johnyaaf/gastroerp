@@ -147,6 +147,14 @@ export interface PosTerminalResponse {
   activo: boolean;
 }
 
+export interface CashRegisterResponse {
+  id: string;
+  company_id: string;
+  location_id: string;
+  nombre: string;
+  activo: boolean;
+}
+
 export interface CancellationReasonResponse {
   id: string;
   codigo: string;

@@ -1,5 +1,6 @@
 import {
   Ban,
+  Banknote,
   Building2,
   ChefHat,
   CreditCard,
@@ -22,7 +23,9 @@ import {
  * Locales; Bloque 2: Usuarios y Roles/permisos; Bloque 3: Categorías,
  * Estaciones, Medios de pago, Terminales, Motivos de cancelación; Bloque 4:
  * Mesas; Bloque 5: Productos, Variantes y Modificadores — el último bloque
- * del Módulo 01).
+ * del Módulo 01). "Cajas" se agrega en 09_FRONTEND_MODULE_03_SPEC.md Bloque 1
+ * (§7.2, §12: decisión cerrada — vive acá, junto a Locales y Medios de pago,
+ * no en el modo POS).
  */
 export interface NavItem {
   label: string
@@ -47,6 +50,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: 'Estaciones de cocina', to: '/estaciones', icon: ChefHat, permission: 'kitchen_stations.view' },
   { label: 'Medios de pago', to: '/medios-de-pago', icon: Wallet, permission: 'payment_methods.view' },
   { label: 'Terminales POS', to: '/terminales', icon: CreditCard, permission: 'pos_terminals.view' },
+  { label: 'Cajas', to: '/cajas', icon: Banknote, permission: 'cash_registers.view' },
   { label: 'Mesas', to: '/mesas', icon: LayoutGrid, permission: 'tables.view' },
   { label: 'Motivos de cancelación', to: '/motivos-cancelacion', icon: Ban },
   { label: 'Empresa', to: '/empresa', icon: Building2, permission: 'company.manage' },

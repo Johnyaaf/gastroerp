@@ -13,6 +13,7 @@
 import { apiRequest } from './client'
 import type {
   CancellationReasonResponse,
+  CashRegisterResponse,
   CategoryResponse,
   CompanyResponse,
   KitchenStationResponse,
@@ -460,6 +461,36 @@ export const deactivatePosTerminal = (id: string): Promise<PosTerminalResponse> 
 
 export const activatePosTerminal = (id: string): Promise<PosTerminalResponse> =>
   apiRequest(`/pos-terminals/${id}/activate`, { method: 'POST' })
+
+export interface ListCashRegistersParams extends ListParams {
+  location_id?: string
+}
+
+export const listCashRegisters = (params?: ListCashRegistersParams): Promise<Page<CashRegisterResponse>> =>
+  apiRequest(withQuery('/cash-registers', params))
+
+export interface CreateCashRegisterPayload {
+  location_id: string
+  nombre: string
+}
+
+export interface UpdateCashRegisterPayload {
+  nombre?: string
+}
+
+export const createCashRegister = (payload: CreateCashRegisterPayload): Promise<CashRegisterResponse> =>
+  apiRequest('/cash-registers', { method: 'POST', body: payload })
+
+export const updateCashRegister = (
+  id: string,
+  payload: UpdateCashRegisterPayload,
+): Promise<CashRegisterResponse> => apiRequest(`/cash-registers/${id}`, { method: 'PATCH', body: payload })
+
+export const deactivateCashRegister = (id: string): Promise<CashRegisterResponse> =>
+  apiRequest(`/cash-registers/${id}/deactivate`, { method: 'POST' })
+
+export const activateCashRegister = (id: string): Promise<CashRegisterResponse> =>
+  apiRequest(`/cash-registers/${id}/activate`, { method: 'POST' })
 
 /**
  * GET /cancellation-reasons devuelve un array plano, no el sobre `Page<T>`

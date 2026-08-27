@@ -15,6 +15,7 @@ import { CategoriasPage } from '@/pages/CategoriasPage'
 import { EstacionesPage } from '@/pages/EstacionesPage'
 import { MediosDePagoPage } from '@/pages/MediosDePagoPage'
 import { TerminalesPage } from '@/pages/TerminalesPage'
+import { CajasPage } from '@/pages/CajasPage'
 import { MotivosCancelacionPage } from '@/pages/MotivosCancelacionPage'
 import { MesasPage } from '@/pages/MesasPage'
 import { ProductosPage } from '@/pages/ProductosPage'
@@ -122,6 +123,14 @@ export default function App() {
               element={
                 <PermissionRoute permission="pos_terminals.view">
                   <TerminalesPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="cajas"
+              element={
+                <PermissionRoute permission="cash_registers.view">
+                  <CajasPage />
                 </PermissionRoute>
               }
             />
