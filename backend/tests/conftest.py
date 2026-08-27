@@ -18,6 +18,7 @@ que eso afecte el aislamiento entre tests.
 import re
 import uuid
 from collections.abc import AsyncGenerator
+from datetime import datetime
 from decimal import Decimal
 
 import pytest
@@ -37,6 +38,7 @@ from gastroerp.domain.kitchen_stations.models import KitchenStation
 from gastroerp.domain.locations.models import Location
 from gastroerp.domain.payment_methods.models import PaymentMethod
 from gastroerp.domain.products.models import Product
+from gastroerp.domain.recipes.models import Recipe, RecipeItem
 from gastroerp.domain.roles.models import Role
 from gastroerp.domain.tables.models import Table
 from gastroerp.domain.units_of_measure.models import UnitOfMeasure
@@ -258,6 +260,52 @@ async def make_ingredient(
     session.add(ingredient)
     await session.flush()
     return ingredient
+
+
+async def make_recipe(
+    session: AsyncSession,
+    product: Product,
+    *,
+    version: int = 1,
+    rendimiento_porciones: int = 1,
+    vigente_hasta: datetime | None = None,
+) -> Recipe:
+    recipe = Recipe(
+        id=uuid.uuid4(),
+        product_id=product.id,
+        version=version,
+        rendimiento_porciones=rendimiento_porciones,
+        vigente_hasta=vigente_hasta,
+    )
+    session.add(recipe)
+    await session.flush()
+    return recipe
+
+
+async def make_recipe_item(
+    session: AsyncSession,
+    recipe: Recipe,
+    ingredient: Ingredient,
+    unit: UnitOfMeasure,
+    *,
+    cantidad: Decimal = Decimal("1"),
+    merma_pct: Decimal = Decimal("0"),
+    es_opcional: bool = False,
+    es_descontable: bool = True,
+) -> RecipeItem:
+    item = RecipeItem(
+        id=uuid.uuid4(),
+        recipe_id=recipe.id,
+        ingredient_id=ingredient.id,
+        cantidad=cantidad,
+        unit_of_measure_id=unit.id,
+        merma_pct=merma_pct,
+        es_opcional=es_opcional,
+        es_descontable=es_descontable,
+    )
+    session.add(item)
+    await session.flush()
+    return item
 
 
 async def get_cancellation_reason(session: AsyncSession, *, codigo: str = "otro") -> CancellationReason:

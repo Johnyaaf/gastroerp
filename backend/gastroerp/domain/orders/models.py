@@ -2,10 +2,12 @@
 Modelos ORM de Order, OrderItem, OrderItemModifier y OrderDailyCounter —
 06_MODULE_02_SPEC.md §D.
 
-`order_items.recipe_id` es una referencia futura a `recipes` (módulo Recetas,
-fuera de alcance) — se guarda como UUID simple, sin ForeignKeyConstraint
-todavía, mismo patrón ya usado en `product_variants.recipe_id`. Siempre queda
-`NULL` en este módulo (decisión de la auditoría §3/§10).
+`order_items.recipe_id` apunta a `recipes.id` (módulo Recetas,
+10_MODULE_04_SPEC.md §D, Incremento 2 — la FK real se agregó ahora que esa
+tabla existe), mismo patrón ya usado en `product_variants.recipe_id`.
+Siempre queda `NULL` en este módulo (decisión de la auditoría §3/§10) — es
+`send_to_kitchen` (Incremento 3) quien la fija al costo histórico de la
+receta vigente en el momento de enviar el ítem a comanda.
 
 `order_item_modifiers.precio_adicional` se copia de `modifiers.precio_adicional`
 al agregar el modificador, nunca se recalcula desde el catálogo vigente —
@@ -97,10 +99,11 @@ class OrderItem(Base):
     cantidad: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     precio_unitario: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     estado: Mapped[str] = mapped_column(String(20), nullable=False, default="nuevo")
-    # Referencia futura a recipes.id (módulo Recetas, fuera de alcance). Sin
-    # ForeignKeyConstraint hasta que esa tabla exista. Siempre NULL en este
-    # módulo.
-    recipe_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    # Costo histórico fijo de la receta usada (10_MODULE_04_SPEC.md §E.1).
+    # Siempre NULL en este módulo — lo fija send_to_kitchen (Incremento 3).
+    recipe_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("recipes.id"), nullable=True, index=True
+    )
     cancellation_reason_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("cancellation_reasons.id"), nullable=True
     )

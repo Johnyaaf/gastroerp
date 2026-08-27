@@ -24,6 +24,7 @@ from gastroerp.application.modifier_groups.dto import (
 )
 from gastroerp.domain.audit.models import AuditLog
 from gastroerp.domain.errors import NotFoundError, ValidationError
+from gastroerp.domain.ingredients.models import Ingredient
 from gastroerp.domain.modifier_groups.models import Modifier, ModifierGroup
 
 VALID_TIPOS_SELECCION = frozenset({"unica", "multiple"})
@@ -262,6 +263,20 @@ def _modifier_snapshot(modifier: Modifier) -> dict:
     }
 
 
+async def _validate_ingredient_in_company(
+    session: AsyncSession, actor: AuthContext, ingredient_id: uuid.UUID
+) -> None:
+    """`modifiers.ingredient_id` ahora es una FK real a `ingredients.id`
+    (10_MODULE_04_SPEC.md §D, Incremento 2 de Módulo 04) — se valida acá
+    antes del INSERT/UPDATE para devolver un 422 legible en vez de dejar
+    pasar una `IntegrityError` de violación de FK a un 500 sin manejar,
+    mismo criterio que `_validate_unit_of_measure` en
+    `application/ingredients/use_cases.py`."""
+    ingredient = await session.get(Ingredient, ingredient_id)
+    if ingredient is None or ingredient.company_id != actor.company_id:
+        raise ValidationError("Ingrediente no encontrado")
+
+
 async def _get_modifier_or_404(
     session: AsyncSession, actor: AuthContext, group_id: uuid.UUID, modifier_id: uuid.UUID
 ) -> Modifier:
@@ -285,6 +300,8 @@ async def create_modifier(
         raise ValidationError("El nombre es obligatorio")
     if data.precio_adicional < Decimal("0"):
         raise ValidationError("El precio adicional no puede ser negativo")
+    if data.ingredient_id is not None:
+        await _validate_ingredient_in_company(session, actor, data.ingredient_id)
 
     modifier = Modifier(
         id=uuid.uuid4(),
@@ -332,6 +349,8 @@ async def update_modifier(
             raise ValidationError("El precio adicional no puede ser negativo")
         modifier.precio_adicional = data.precio_adicional
     if data.ingredient_id_provided:
+        if data.ingredient_id is not None:
+            await _validate_ingredient_in_company(session, actor, data.ingredient_id)
         modifier.ingredient_id = data.ingredient_id
     if data.cantidad_ingrediente_provided:
         modifier.cantidad_ingrediente = data.cantidad_ingrediente

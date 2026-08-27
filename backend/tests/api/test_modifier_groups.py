@@ -1,10 +1,20 @@
 """Tests de grupos de modificadores y modificadores (04_MODULE_01_SPEC.md §D.9)."""
 
+import uuid
+
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from tests.conftest import auth_header_for, make_company, make_location, make_user, seed_company
+from tests.conftest import (
+    auth_header_for,
+    make_company,
+    make_ingredient,
+    make_location,
+    make_unit_of_measure,
+    make_user,
+    seed_company,
+)
 
 
 @pytest.mark.asyncio
@@ -140,6 +150,101 @@ async def test_gerente_puede_crear_modificador_dentro_del_grupo(
     )
     assert modifier_response.status_code == 201
     assert modifier_response.json()["precio_adicional"] == "500"
+
+
+@pytest.mark.asyncio
+async def test_crear_modificador_con_ingredient_id_valido(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """`modifiers.ingredient_id` ahora es una FK real a `ingredients.id`
+    (10_MODULE_04_SPEC.md §D, Incremento 2 de Módulo 04)."""
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    unit = await make_unit_of_measure(db_session, company)
+    ingredient = await make_ingredient(db_session, company, location, unit, nombre="Queso")
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+
+    group_response = await client.post(
+        "/api/v1/modifier-groups",
+        json={"nombre": "Extras", "tipo_seleccion": "multiple", "max_selecciones": 3},
+        headers=auth_header_for(admin),
+    )
+    group_id = group_response.json()["id"]
+
+    modifier_response = await client.post(
+        f"/api/v1/modifier-groups/{group_id}/modifiers",
+        json={
+            "nombre": "Extra queso",
+            "precio_adicional": "500",
+            "ingredient_id": str(ingredient.id),
+            "cantidad_ingrediente": "0.05",
+        },
+        headers=auth_header_for(admin),
+    )
+    assert modifier_response.status_code == 201
+    assert modifier_response.json()["ingredient_id"] == str(ingredient.id)
+
+
+@pytest.mark.asyncio
+async def test_crear_modificador_con_ingredient_id_inexistente_es_rechazado(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Antes de la FK real (Incremento 2), esto se aceptaba en silencio —
+    cualquier UUID pasaba sin validación."""
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+
+    group_response = await client.post(
+        "/api/v1/modifier-groups",
+        json={"nombre": "Extras", "tipo_seleccion": "multiple", "max_selecciones": 3},
+        headers=auth_header_for(admin),
+    )
+    group_id = group_response.json()["id"]
+
+    modifier_response = await client.post(
+        f"/api/v1/modifier-groups/{group_id}/modifiers",
+        json={"nombre": "Extra queso", "ingredient_id": str(uuid.uuid4())},
+        headers=auth_header_for(admin),
+    )
+    assert modifier_response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_editar_modificador_con_ingredient_id_de_otra_empresa_es_rechazado(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company_a = await make_company(db_session, razon_social="Empresa A")
+    location_a = await make_location(db_session, company_a)
+    roles_a = await seed_company(db_session, company_a)
+    admin_a, _ = await make_user(db_session, company_a, roles_a["ADMIN"], [location_a])
+
+    company_b = await make_company(db_session, razon_social="Empresa B")
+    location_b = await make_location(db_session, company_b)
+    unit_b = await make_unit_of_measure(db_session, company_b)
+    ingredient_b = await make_ingredient(db_session, company_b, location_b, unit_b)
+
+    group_response = await client.post(
+        "/api/v1/modifier-groups",
+        json={"nombre": "Extras", "tipo_seleccion": "multiple", "max_selecciones": 3},
+        headers=auth_header_for(admin_a),
+    )
+    group_id = group_response.json()["id"]
+    modifier_response = await client.post(
+        f"/api/v1/modifier-groups/{group_id}/modifiers",
+        json={"nombre": "Extra queso"},
+        headers=auth_header_for(admin_a),
+    )
+    modifier_id = modifier_response.json()["id"]
+
+    update_response = await client.patch(
+        f"/api/v1/modifier-groups/{group_id}/modifiers/{modifier_id}",
+        json={"ingredient_id": str(ingredient_b.id)},
+        headers=auth_header_for(admin_a),
+    )
+    assert update_response.status_code == 422
 
 
 @pytest.mark.asyncio

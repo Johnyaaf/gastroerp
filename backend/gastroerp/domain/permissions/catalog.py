@@ -31,6 +31,13 @@ Módulo 04:
   llegue después), pero el preset por rol de `recipes.*`/`inventory.*`/
   `inventory_counts.manage` queda sin cerrar — la spec no lo definía, y no
   hay endpoint real que los exija todavía.
+- Incremento 2: `recipes`/`recipe_items` (10_MODULE_04_SPEC.md v1.2 §F,
+  preset ya confirmado). Cierra el gap de `recipes.view`/`.manage` dejado
+  abierto en el Incremento 1: GERENTE/BODEGA `.manage`,
+  CAJERO/GARZÓN/COCINA solo `.view` — mismo nivel que
+  `ingredients.*`/`units_of_measure.*`. `inventory.*`/`inventory_counts.manage`
+  siguen sin preset no-ADMIN: su caso de uso real llega en los
+  Incrementos 3/4, no en este.
 """
 
 from dataclasses import dataclass
@@ -231,6 +238,7 @@ _OPERATIONAL_VIEW_PERMISSIONS = (
     "modifier_groups.view",
     "ingredients.view",
     "units_of_measure.view",
+    "recipes.view",
 )
 
 _OPERATIONAL_MANAGE_PERMISSIONS = (
@@ -252,17 +260,21 @@ _OPERATIONAL_MANAGE_PERMISSIONS = (
     "ingredients.manage",
     "units_of_measure.view",
     "units_of_measure.manage",
+    "recipes.view",
+    "recipes.manage",
 )
 
-# Módulo 04 §F (Incremento 1), decisión confirmada explícitamente por el
-# Product Owner (no estaba cerrada en 10_MODULE_04_SPEC.md v1.1): BODEGA es
-# el primer rol con un caso de uso real de "manage" — hasta ahora solo tenía
-# permisos de vista, igual que CAJERO/GARZON/COCINA (_OPERATIONAL_VIEW_PERMISSIONS).
-# Solo los 2 códigos ".manage" acá — el ".view" de cada uno ya le llega vía
-# _OPERATIONAL_VIEW_PERMISSIONS (evita duplicar el código en la tupla).
+# Módulo 04 §F (Incremento 1: ingredients.manage/units_of_measure.manage;
+# Incremento 2: recipes.manage, mismo preset ya confirmado en v1.2 — GERENTE
+# y BODEGA administran, CAJERO/GARZON/COCINA solo consultan). BODEGA es el
+# rol operativo dueño del inventario, mismo nivel que GERENTE para todo este
+# módulo. Solo los códigos ".manage" acá — el ".view" de cada uno ya le
+# llega vía _OPERATIONAL_VIEW_PERMISSIONS (evita duplicar el código en la
+# tupla).
 _INVENTORY_MANAGE_PERMISSIONS = (
     "ingredients.manage",
     "units_of_measure.manage",
+    "recipes.manage",
 )
 
 # Módulo 02 §G: los 7 códigos de orders/order_items, para ADMIN y GERENTE.

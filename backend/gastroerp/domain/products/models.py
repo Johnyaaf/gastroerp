@@ -2,11 +2,14 @@
 Modelos ORM de Product, ProductVariant y ProductModifier —
 04_MODULE_01_SPEC.md §D.7, §D.8, 03_DATABASE.md §3.
 
-Dos columnas son referencias hacia adelante a módulos que todavía no existen
-(decisión del Product Owner, Incremento 3): `product_variants.recipe_id`
-apunta conceptualmente a `recipes` (módulo Recetas) y no lleva ForeignKey real
-todavía — se guarda como UUID simple. Cuando exista el módulo Recetas, una
-migración debe agregar la FK real.
+`product_variants.recipe_id` apunta a `recipes.id` (módulo Recetas,
+10_MODULE_04_SPEC.md §D, Incremento 2 — la FK real se agregó ahora que esa
+tabla existe). Sigue sin exposición en el CRUD de variantes
+(`application/products/dto.py`/`variants.py`): ningún endpoint la setea
+todavía, queda siempre `NULL` en este incremento — es un override opcional
+por variante que Incremento 3 (consumo real vía `send_to_kitchen`) es quien
+la resuelve y usa (§E.1: "`product_variants.recipe_id` si está seteado, si
+no `recipes` activa del `product_id`").
 
 `ProductModifier` es la asociación N a N entre productos (o una variante
 específica) y grupos de modificadores (03_DATABASE.md §3). Vive en este
@@ -85,9 +88,11 @@ class ProductVariant(Base):
     nombre: Mapped[str] = mapped_column(String(100), nullable=False)
     precio_venta_override: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     sku: Mapped[str | None] = mapped_column(String(100), nullable=True)
-    # Referencia futura a recipes.id (módulo Recetas, fuera de alcance). Sin
-    # ForeignKeyConstraint hasta que esa tabla exista.
-    recipe_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True), nullable=True)
+    # Override opcional de receta por variante (10_MODULE_04_SPEC.md §E.1).
+    # Siempre NULL hasta que exista un endpoint que la setee (Incremento 3).
+    recipe_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("recipes.id"), nullable=True, index=True
+    )
     kitchen_station_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("kitchen_stations.id"), nullable=True, index=True
     )

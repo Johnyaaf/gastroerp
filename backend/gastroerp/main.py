@@ -27,6 +27,7 @@ from gastroerp.api.v1 import (
     payment_methods,
     payments,
     products,
+    recipes,
     roles,
     tables,
     units_of_measure,
@@ -76,3 +77,4 @@ gastroerp.include_router(cash_sessions.router, prefix="/api/v1")
 gastroerp.include_router(payments.router, prefix="/api/v1")
 gastroerp.include_router(units_of_measure.router, prefix="/api/v1")
 gastroerp.include_router(ingredients.router, prefix="/api/v1")
+gastroerp.include_router(recipes.router, prefix="/api/v1")
