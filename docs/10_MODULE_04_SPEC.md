@@ -1,7 +1,9 @@
 # GastroERP — Módulo 04: Recetas / Inventario (Backend)
 
-**Versión:** 1.2 — preset de roles confirmado (GERENTE+BODEGA manage,
-CAJERO/GARZÓN/COCINA view), conteo de permisos corregido a 9.
+**Versión:** 1.3 — CORRECCIÓN REAL: `ingredients` pasa a company-scoped,
+nueva tabla `ingredient_stocks` location-scoped (encontrado al construir
+el Incremento 2, antes de que el Incremento 3 lo hiciera irreversible en
+producción).
 **Depende de:** `AUDITORIA_MODULO_04_RECETAS_INVENTARIO.md` (D1-D4 cerradas),
 `06_MODULE_02_SPEC.md` v1.5, `08_MODULE_03_CAJA_SPEC.md` v1.6.
 **No autoriza desarrollo todavía.**
@@ -46,15 +48,36 @@ separado desde `01_PRODUCT_REQUIREMENTS.md`).
 `id UUID PK`, `company_id FK`, `nombre` (`kg, g, l, ml, un`), `activo`.
 Patrón CRUD estándar del Módulo 01.
 
-### `ingredients`
-**Location-scoped (D3), corrección respecto al diseño de Fase 0** (que lo
-proponía company-scoped):
-- `id UUID PK`, `company_id FK`, `location_id FK`
-- `nombre`, `unit_of_measure_id FK`
+### `ingredients` — **CORREGIDO, cambio de diseño real tras el Incremento 2**
+
+**Company-scoped**, no location-scoped como se especificó originalmente
+en v1.0. Describe *qué es* el ingrediente (compartido por toda la
+empresa), no su stock físico:
+- `id UUID PK`, `company_id FK`
+- `nombre`, `unit_of_measure_id FK`, `activo`
+
+**Por qué se corrigió:** `recipes` es de empresa (una receta no cambia
+por local), pero la v1.0 tenía `ingredients` location-scoped — eso hacía
+que `recipe_items.ingredient_id` solo pudiera apuntar a la fila de un
+local específico, rompiendo la receta para cualquier otro local que
+vendiera el mismo producto. Se separa la *definición* (empresa) del
+*stock físico* (local, tabla nueva abajo).
+
+### `ingredient_stocks` — **nueva, resuelve la corrección de arriba**
+
+Location-scoped, lo que sí varía por local:
+- `id UUID PK`, `ingredient_id FK`, `location_id FK`
 - `stock_actual NUMERIC` (desnormalizado, actualizado con `SELECT FOR
-  UPDATE` en la misma transacción del movimiento — mismo patrón ya usado
-  para `orders.total`)
-- `costo_promedio_ponderado NUMERIC`, `stock_minimo NUMERIC`, `activo`
+  UPDATE` en la misma transacción del movimiento)
+- `costo_promedio_ponderado NUMERIC`, `stock_minimo NUMERIC`
+- `UNIQUE(ingredient_id, location_id)`
+
+**Regla de creación automática:** si al consumir (Incremento 3) no existe
+todavía la fila de stock para ese `ingredient_id` + `location_id`, se crea
+automáticamente con `stock_actual = 0` antes de aplicar el movimiento —
+coherente con la decisión ya cerrada de permitir stock negativo sin
+bloquear (§O punto 2). Nadie necesita dar de alta manualmente el stock de
+cada ingrediente en cada local antes de poder usarlo.
 
 ### `recipes`
 `id UUID PK`, `product_id FK`, `version INT`, `vigente_desde`,
@@ -67,12 +90,14 @@ respecto a Fase 0 — el versionado ya estaba bien diseñado.
 Sin cambios respecto a Fase 0.
 
 ### `inventory_movements`
-Insert-only. `id UUID PK`, `ingredient_id FK` (de donde se deriva el
-`location_id` implícito). `tipo`: `COMPRA, VENTA_CONSUMO_RECETA, MERMA,
-AJUSTE_POSITIVO, AJUSTE_NEGATIVO, INVENTARIO_FISICO, DEVOLUCION_COMPRA,
-DEVOLUCION_VENTA, TRANSFER_OUT, TRANSFER_IN` (los dos últimos, D4:
-reservados en el enum, sin columna de origen ni endpoint que los use
-todavía — evita una migración de tipo el día que se implementen).
+Insert-only. `id UUID PK`, `ingredient_stock_id FK` (**corregido:**
+apunta a `ingredient_stocks`, no a `ingredients` directamente — de ahí sí
+se deriva el `location_id` real de forma inequívoca). `tipo`: `COMPRA,
+VENTA_CONSUMO_RECETA, MERMA, AJUSTE_POSITIVO, AJUSTE_NEGATIVO,
+INVENTARIO_FISICO, DEVOLUCION_COMPRA, DEVOLUCION_VENTA, TRANSFER_OUT,
+TRANSFER_IN` (los dos últimos, D4: reservados en el enum, sin columna de
+origen ni endpoint que los use todavía — evita una migración de tipo el
+día que se implementen).
 Columnas de origen (FK reales, no polimórficas — mismo patrón ya
 corregido en la auditoría Code-Ready del Módulo 01): `order_item_id
 NULLABLE`, `purchase_receipt_item_id NULLABLE` (reservada, sin tabla de
@@ -101,11 +126,12 @@ Sin cambios respecto a Fase 0.
    receta vigente (`product_variants.recipe_id` si está seteado, si no
    `recipes` activa del `product_id`), fija `order_items.recipe_id` a esa
    versión (costo histórico fijo, mismo principio que el precio), y por
-   cada `recipe_item` genera un `inventory_movements` tipo
+   cada `recipe_item` resuelve/crea la fila de `ingredient_stocks`
+   correspondiente al `location_id` de la orden (creándola en 0 si no
+   existe, §D) y genera un `inventory_movements` tipo
    `VENTA_CONSUMO_RECETA` con `cantidad = recipe_item.cantidad *
    order_item.cantidad * (1 + merma_pct)`, descontando
-   `ingredients.stock_actual` del local de la orden, bajo `SELECT FOR
-   UPDATE`.
+   `ingredient_stocks.stock_actual` bajo `SELECT FOR UPDATE`.
 2. **Stock insuficiente — CERRADO (opción b):** no bloquea el envío a
    comanda. `ingredients.stock_actual` puede quedar en negativo. El
    movimiento `VENTA_CONSUMO_RECETA` se genera igual, con
@@ -173,8 +199,9 @@ registro).
 
 ```
 GET/POST   /api/v1/units-of-measure                (units_of_measure.view/.manage)
-GET/POST   /api/v1/ingredients                       (ingredients.view/.manage)
-PATCH      /api/v1/ingredients/{id}
+GET/POST   /api/v1/ingredients                       (ingredients.view/.manage — solo nombre/unidad, company-scoped)
+GET        /api/v1/ingredients/{id}/stocks            (ingredients.view — filas de ingredient_stocks por local)
+PATCH      /api/v1/ingredients/{id}/stocks/{location_id}  (inventory.adjust — editar stock_minimo; stock_actual NUNCA editable directo, solo vía movimientos)
 GET/POST   /api/v1/recipes                          (recipes.view/.manage)
 PATCH      /api/v1/recipes/{id}                       # crea nueva versión, no edita la vigente
 GET        /api/v1/inventory-movements               (inventory.view, filtros ingredient_id/location_id/tipo)
