@@ -1,15 +1,17 @@
 """
-Fixture desechable para el test de concurrencia real del frontend POS
+Fixture desechable para los tests de concurrencia real del frontend POS
 (07_FRONTEND_MODULE_02_SPEC.md §N: "hooks de polling y de mutación con
 cliente API real contra backend de test, no mocks del cliente HTTP").
 
-El test de apertura simultánea de mesa (409 real) necesita dos requests
-concurrentes de verdad contra un backend real -- un mock de `fetch` no
-puede ejercitar la condición de carrera de Postgres. Este script crea los
-datos reales (empresa/local/mesa/usuario con `orders.create`) committeados
-en `gastroerp_test`, mismo patrón que `tests/api/test_orders_concurrency.py`
-pero invocable desde fuera de pytest (Vitest corre en un proceso Node
-separado).
+El test de apertura simultánea de mesa (409 real) y el test de apertura
+simultánea de turno de caja (409 real, 09_FRONTEND_MODULE_03_SPEC.md §6,
+Bloque 1) necesitan requests concurrentes de verdad contra un backend
+real -- un mock de `fetch` no puede ejercitar la condición de carrera de
+Postgres. Este script crea los datos reales (empresa/local/mesa/caja/
+usuario ADMIN, con todos los permisos de Caja) committeados en
+`gastroerp_test`, mismo patrón que `tests/api/test_orders_concurrency.py`/
+`tests/api/test_cash_sessions_concurrency.py` pero invocable desde fuera de
+pytest (Vitest corre en un proceso Node separado).
 
 Uso:
     python scripts/pos_e2e_fixture.py setup              # crea datos, imprime JSON a stdout
@@ -28,6 +30,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 sys.path.insert(0, ".")  # noqa: E402
 
 from gastroerp.core.config import get_settings  # noqa: E402
+from gastroerp.domain.cash.models import CashRegister  # noqa: E402
 from gastroerp.domain.companies.models import Company  # noqa: E402
 from gastroerp.domain.companies.validators import compute_check_digit  # noqa: E402
 from gastroerp.domain.locations.models import Location  # noqa: E402
@@ -68,6 +71,11 @@ async def setup() -> None:
         )
         session.add(table)
 
+        cash_register = CashRegister(
+            id=uuid.uuid4(), company_id=company.id, location_id=location.id, nombre="Caja E2E", activo=True
+        )
+        session.add(cash_register)
+
         await seed_company_roles_and_permissions(session, company.id)
         role = (
             await session.execute(select(Role).where(Role.company_id == company.id, Role.code == "ADMIN"))
@@ -95,6 +103,7 @@ async def setup() -> None:
                     "company_id": str(company.id),
                     "location_id": str(location.id),
                     "table_id": str(table.id),
+                    "cash_register_id": str(cash_register.id),
                     "email": user.email,
                     "password": password,
                 }
@@ -131,6 +140,34 @@ async def cleanup(company_id: str) -> None:
             ),
             {"cid": company_id},
         )
+        # Caja (09_FRONTEND_MODULE_03_SPEC.md Bloque 1): el test de
+        # concurrencia real de apertura de turno deja cash_sessions
+        # committeadas -- payments/cash_movements primero por FK, aunque
+        # este fixture en particular nunca llega a crear pagos.
+        await conn.execute(
+            text(
+                "DELETE FROM payments WHERE cash_session_id IN "
+                "(SELECT cs.id FROM cash_sessions cs JOIN cash_registers cr "
+                "ON cr.id = cs.cash_register_id WHERE cr.company_id = :cid)"
+            ),
+            {"cid": company_id},
+        )
+        await conn.execute(
+            text(
+                "DELETE FROM cash_movements WHERE cash_session_id IN "
+                "(SELECT cs.id FROM cash_sessions cs JOIN cash_registers cr "
+                "ON cr.id = cs.cash_register_id WHERE cr.company_id = :cid)"
+            ),
+            {"cid": company_id},
+        )
+        await conn.execute(
+            text(
+                "DELETE FROM cash_sessions WHERE cash_register_id IN "
+                "(SELECT id FROM cash_registers WHERE company_id = :cid)"
+            ),
+            {"cid": company_id},
+        )
+        await conn.execute(text("DELETE FROM cash_registers WHERE company_id = :cid"), {"cid": company_id})
         await conn.execute(text("DELETE FROM audit_logs WHERE company_id = :cid"), {"cid": company_id})
         await conn.execute(
             text(

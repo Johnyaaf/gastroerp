@@ -14,6 +14,7 @@ import { apiRequest } from './client'
 import type {
   CancellationReasonResponse,
   CashRegisterResponse,
+  CashSessionResponse,
   CategoryResponse,
   CompanyResponse,
   KitchenStationResponse,
@@ -491,6 +492,23 @@ export const deactivateCashRegister = (id: string): Promise<CashRegisterResponse
 
 export const activateCashRegister = (id: string): Promise<CashRegisterResponse> =>
   apiRequest(`/cash-registers/${id}/activate`, { method: 'POST' })
+
+export interface ListCashSessionsParams extends ListParams {
+  cash_register_id?: string
+  location_id?: string
+  estado?: string
+}
+
+export const listCashSessions = (params?: ListCashSessionsParams): Promise<Page<CashSessionResponse>> =>
+  apiRequest(withQuery('/cash-sessions', params))
+
+export interface OpenCashSessionPayload {
+  cash_register_id: string
+  fondo_inicial: string
+}
+
+export const openCashSession = (payload: OpenCashSessionPayload): Promise<CashSessionResponse> =>
+  apiRequest('/cash-sessions', { method: 'POST', body: payload })
 
 /**
  * GET /cancellation-reasons devuelve un array plano, no el sobre `Page<T>`

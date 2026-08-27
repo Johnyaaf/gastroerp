@@ -155,6 +155,20 @@ export interface CashRegisterResponse {
   activo: boolean;
 }
 
+export interface CashSessionResponse {
+  id: string;
+  cash_register_id: string;
+  usuario_apertura_id: string;
+  fondo_inicial: string;
+  abierta_en: string;
+  cerrada_en: string | null;
+  usuario_cierre_id: string | null;
+  efectivo_esperado: string | null;
+  efectivo_contado: string | null;
+  diferencia: string | null;
+  estado: string;
+}
+
 export interface CancellationReasonResponse {
   id: string;
   codigo: string;

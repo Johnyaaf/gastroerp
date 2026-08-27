@@ -4,6 +4,8 @@ import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '@/auth/AuthContext'
 import { LocationSelector } from '@/location/LocationSelector'
 import { CatalogProvider } from './CatalogContext'
+import { CashSessionProvider } from './CashSessionContext'
+import { PosSessionGate } from './PosSessionGate'
 
 /**
  * Layout del modo POS (07_FRONTEND_MODULE_02_SPEC.md §D): pantalla completa
@@ -16,6 +18,13 @@ import { CatalogProvider } from './CatalogContext'
  * construye "una vez al entrar al modo POS", transversal a todas las
  * pantallas (Mesas, Detalle de Orden, Vista de Cocina), no solo a la del
  * detalle.
+ *
+ * `<CashSessionProvider>` (09_FRONTEND_MODULE_03_SPEC.md §1, §5, Bloque 1)
+ * vive al mismo nivel, envolviendo a `<PosSessionGate>` — que bloquea el
+ * `<Outlet/>` completo (Mesas/Orden/Cocina) hasta que hay un turno de caja
+ * abierto en el local activo. `<CatalogProvider>` queda DENTRO del gate a
+ * propósito: no tiene sentido pedir el catálogo de productos si el POS
+ * todavía está bloqueado esperando la apertura de turno.
  *
  * Navegación interna del modo POS (§D): "Mesas" siempre visible, "Cocina"
  * solo con `order_items.update_kitchen_status` — el gate real de la ruta
@@ -94,9 +103,13 @@ export function PosLayout() {
       </header>
 
       <main className="flex-1 overflow-y-auto p-4 sm:p-6">
-        <CatalogProvider>
-          <Outlet />
-        </CatalogProvider>
+        <CashSessionProvider>
+          <PosSessionGate>
+            <CatalogProvider>
+              <Outlet />
+            </CatalogProvider>
+          </PosSessionGate>
+        </CashSessionProvider>
       </main>
     </div>
   )
