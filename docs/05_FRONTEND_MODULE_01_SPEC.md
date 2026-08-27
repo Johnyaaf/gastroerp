@@ -1,6 +1,6 @@
 # GastroERP — Frontend del Módulo 01 (Especificación)
 
-**Versión:** 0.2 — Módulo 01 entregado completo (5 bloques), con deuda tecnica de variantes registrada
+**Versión:** 0.3 — corregido mecanismo real de visibilidad de navegación (filtrado por ítem, no por grupo), verificado al cerrar Módulo 03
 **Depende de:** 01-04 (backend Módulo 01 completo, 114/114 tests, Incrementos
 1-3 implementados por Codex).
 **Nota de verificación obligatoria antes de implementar (no es un gap de
@@ -42,14 +42,23 @@ Configuración
 Perfil (siempre visible, esquina, no en sidebar)
 ```
 
-**Visibilidad según RBAC:** el grupo completo "Configuración" se oculta para
-CAJERO, GARZÓN, COCINA y BODEGA — no porque el backend se lo impida a todo
-(varias de esas pantallas son de solo lectura para cualquier usuario
-autenticado de la empresa), sino porque en el estado actual del producto
-(solo Módulo 01, sin POS/Caja/KDS todavía) esos roles no tienen ninguna
-acción real que hacer ahí. "Catálogo" y "Operación" quedan visibles en modo
-solo-lectura para esos cuatro roles (pueden necesitar consultar el menú o las
-mesas configuradas más adelante). Este es un panel administrativo por ahora;
+**Visibilidad según RBAC — corregido tras verificación real durante el
+cierre del Módulo 03:** el texto original de esta sección describía un
+mecanismo de "ocultar el grupo completo Configuración", que **nunca se
+implementó así**. La implementación real (`Sidebar.tsx`) filtra cada
+`NavItem` individualmente por su propio permiso
+(`!item.permission || hasAnyPermission(item.permission)`) — no existe
+ningún concepto de "grupo" en el código. El resultado práctico coincide
+con lo descrito (CAJERO/GARZÓN/COCINA/BODEGA no ven Empresa/Locales/
+Usuarios/Roles) simplemente porque ninguno de esos roles tiene los
+permisos puntuales de esos 4 ítems — pero es una consecuencia del
+filtrado por permiso, no una regla de agrupación. Importante para
+módulos futuros: un ítem nuevo dentro de "Configuración" queda visible
+para cualquier rol que tenga el permiso específico de ese ítem, aunque
+carezca de los otros tres — no hay ocultación en bloque. "Catálogo" y
+"Operación" quedan visibles en modo solo-lectura para esos cuatro roles
+(pueden necesitar consultar el menú o las mesas configuradas más
+adelante). Este es un panel administrativo por ahora;
 cuando existan POS/KDS, esos roles tendrán su propia superficie de navegación
 separada, no esta.
 
