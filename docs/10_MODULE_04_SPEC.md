@@ -1,7 +1,7 @@
 # GastroERP — Módulo 04: Recetas / Inventario (Backend)
 
-**Versión:** 1.1 — CODE-READY. Ambos puntos de §O cerrados (permiso
-ampliado a `recibido`, stock negativo permitido con alerta).
+**Versión:** 1.2 — preset de roles confirmado (GERENTE+BODEGA manage,
+CAJERO/GARZÓN/COCINA view), conteo de permisos corregido a 9.
 **Depende de:** `AUDITORIA_MODULO_04_RECETAS_INVENTARIO.md` (D1-D4 cerradas),
 `06_MODULE_02_SPEC.md` v1.5, `08_MODULE_03_CAJA_SPEC.md` v1.6.
 **No autoriza desarrollo todavía.**
@@ -136,12 +136,27 @@ Sin cambios respecto a Fase 0.
 
 ---
 
-## F. Permisos (propuesta, 6 códigos)
+## F. Permisos (9 códigos — corregido, el encabezado original decía "6" por error de conteo mío)
 
 `ingredients.view`/`.manage`, `units_of_measure.view`/`.manage`,
 `recipes.view`/`.manage`, `inventory.view`, `inventory.adjust`
-(GERENTE/ADMIN, acción sensible), `inventory_counts.manage`. Preset por
-rol se cierra en la revisión final del documento.
+(GERENTE/ADMIN, acción sensible), `inventory_counts.manage`.
+
+**Preset por rol — CERRADO (decisión confirmada directamente durante el
+Incremento 1, retro-documentada aquí para que no se pierda, mismo patrón
+ya aplicado en módulos anteriores):**
+
+| Rol | Permisos |
+|---|---|
+| ADMIN | Los 9, automático (regla de sincronización ya establecida) |
+| GERENTE | Todos los `.manage`/`.view` de este módulo |
+| BODEGA | Todos los `.manage`/`.view` de este módulo — mismo nivel que GERENTE, coherente con que este es exactamente el rol operativo dueño del inventario |
+| CAJERO, GARZÓN, COCINA | Solo `.view` (ingredients, units_of_measure, recipes) — sin `.manage`, sin `inventory.adjust`, sin `inventory_counts.manage` |
+
+`recipes.manage`, `inventory.adjust` e `inventory_counts.manage` siguen
+sembrados en el catálogo pero **sin asignar a ningún rol no-ADMIN
+todavía** más allá de GERENTE/BODEGA arriba — correcto, ya que sus casos
+de uso reales llegan en los Incrementos 2/3, no en este.
 
 ---
 
