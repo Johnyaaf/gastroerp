@@ -111,3 +111,24 @@ export function OrderServiceStatusBadge({ estado }: { estado: OrderServiceState 
   const known = estado as OrderServiceState
   return <Badge tone={ORDER_SERVICE_STATE_TONES[known]}>{ORDER_SERVICE_STATE_LABELS[known]}</Badge>
 }
+
+// cash_sessions.estado (Módulo 03, Bloque 3): "abierta"/"cerrada" — mismo
+// criterio que OrderServiceStatusBadge (extensión mencionada en
+// 09_FRONTEND_MODULE_03_SPEC.md §5, "StatusBadge extendido para
+// cash_sessions.estado").
+
+const CASH_SESSION_STATE_LABELS: Record<string, string> = {
+  abierta: 'Abierta',
+  cerrada: 'Cerrada',
+}
+
+const CASH_SESSION_STATE_TONES: Record<string, Tone> = {
+  abierta: 'info',
+  cerrada: 'neutral',
+}
+
+export function CashSessionStatusBadge({ estado }: { estado: string }) {
+  const label = CASH_SESSION_STATE_LABELS[estado]
+  if (!label) return <Badge tone="neutral">{estado}</Badge>
+  return <Badge tone={CASH_SESSION_STATE_TONES[estado] ?? 'neutral'}>{label}</Badge>
+}

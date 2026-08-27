@@ -7,6 +7,7 @@ import { useToast } from '@/components/ui/Toast'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { EmptyState } from '@/components/ui/States'
+import { SummaryRow } from '@/components/ui/SummaryRow'
 import { subtractMoney, sumMoney } from '@/lib/money'
 import { PaymentModal } from './PaymentModal'
 import { CancellationModal, type CancellationPayload } from './CancellationModal'
@@ -111,11 +112,11 @@ export function PaymentPanel({
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-1 text-sm">
-        <SummaryRow label="Venta" value={order.total} />
-        <SummaryRow label="Pagos registrados" value={pagosRegistrados} />
-        <SummaryRow label="Saldo pendiente" value={saldoPendiente} emphasis />
+        <SummaryRow label="Venta" value={`$${order.total}`} />
+        <SummaryRow label="Pagos registrados" value={`$${pagosRegistrados}`} />
+        <SummaryRow label="Saldo pendiente" value={`$${saldoPendiente}`} emphasis />
         <div className="mt-1 border-t border-gray-100 pt-1">
-          <SummaryRow label="Propina (informativo, no afecta el cuadre)" value={order.propina_total} muted />
+          <SummaryRow label="Propina (informativo, no afecta el cuadre)" value={`$${order.propina_total}`} muted />
         </div>
       </div>
 
@@ -180,29 +181,6 @@ export function PaymentPanel({
         onConfirm={(payload) => void handleConfirmVoid(payload)}
         submitting={voiding}
       />
-    </div>
-  )
-}
-
-function SummaryRow({
-  label,
-  value,
-  emphasis,
-  muted,
-}: {
-  label: string
-  value: string
-  emphasis?: boolean
-  muted?: boolean
-}) {
-  return (
-    <div
-      className={`flex items-center justify-between gap-4 ${
-        emphasis ? 'font-semibold text-gray-900' : muted ? 'text-gray-500' : 'text-gray-700'
-      }`}
-    >
-      <span>{label}</span>
-      <span>${value}</span>
     </div>
   )
 }

@@ -33,10 +33,10 @@ import { PosSessionGate } from './PosSessionGate'
  * con su propia lógica.
  *
  * Navegación interna del modo POS (§D): "Mesas" siempre visible, "Cocina"
- * solo con `order_items.update_kitchen_status` — ambos además ocultos
- * mientras el POS está bloqueado (Bloque 2 de Caja). El gate real de la
- * ruta de Cocina vive en `App.tsx` (`PermissionRoute`), acá solo se oculta
- * el link.
+ * solo con `order_items.update_kitchen_status`, "Turno" (Bloque 3 de Caja,
+ * §7.5/§7.6) solo con `cash_sessions.view` — los tres además ocultos
+ * mientras el POS está bloqueado (Bloque 2 de Caja). El gate real de cada
+ * ruta vive en `App.tsx` (`PermissionRoute`), acá solo se oculta el link.
  */
 export function PosLayout() {
   return (
@@ -53,6 +53,7 @@ function PosLayoutContent() {
   const navigate = useNavigate()
   const [loggingOut, setLoggingOut] = useState(false)
   const canSeeCocina = hasPermission('order_items.update_kitchen_status')
+  const canSeeTurno = hasPermission('cash_sessions.view')
   const unlocked = isPosUnlocked(cashSession, selectedLocationId)
 
   async function handleLogout() {
@@ -104,6 +105,18 @@ function PosLayoutContent() {
               }
             >
               Cocina
+            </NavLink>
+          )}
+          {unlocked && canSeeTurno && (
+            <NavLink
+              to="/pos/turno"
+              className={({ isActive }) =>
+                `rounded-md px-3 py-1.5 text-sm font-medium ${
+                  isActive ? 'bg-brand-50 text-brand-700' : 'text-gray-600 hover:bg-gray-100'
+                }`
+              }
+            >
+              Turno
             </NavLink>
           )}
         </nav>

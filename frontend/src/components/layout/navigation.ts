@@ -4,6 +4,7 @@ import {
   Building2,
   ChefHat,
   CreditCard,
+  History,
   LayoutDashboard,
   LayoutGrid,
   MapPin,
@@ -25,7 +26,13 @@ import {
  * Mesas; Bloque 5: Productos, Variantes y Modificadores — el último bloque
  * del Módulo 01). "Cajas" se agrega en 09_FRONTEND_MODULE_03_SPEC.md Bloque 1
  * (§7.2, §12: decisión cerrada — vive acá, junto a Locales y Medios de pago,
- * no en el modo POS).
+ * no en el modo POS). "Turnos" (Bloque 3, §7.7) va al lado: es consulta de
+ * solo lectura (historial), no una acción operativa del POS en curso —
+ * mismo criterio que separó "Cajas" del modo POS; el turno EN CURSO
+ * (movimientos/cierre, §7.5/§7.6) sí vive en el POS (`/pos/turno`), porque
+ * ese es un flujo activo atado al turno abierto. Placement no cerrado
+ * explícitamente en el spec — decisión razonada, documentada acá por si
+ * hay que revisarla.
  */
 export interface NavItem {
   label: string
@@ -51,6 +58,7 @@ export const NAV_ITEMS: NavItem[] = [
   { label: 'Medios de pago', to: '/medios-de-pago', icon: Wallet, permission: 'payment_methods.view' },
   { label: 'Terminales POS', to: '/terminales', icon: CreditCard, permission: 'pos_terminals.view' },
   { label: 'Cajas', to: '/cajas', icon: Banknote, permission: 'cash_registers.view' },
+  { label: 'Turnos', to: '/turnos', icon: History, permission: 'cash_sessions.view' },
   { label: 'Mesas', to: '/mesas', icon: LayoutGrid, permission: 'tables.view' },
   { label: 'Motivos de cancelación', to: '/motivos-cancelacion', icon: Ban },
   { label: 'Empresa', to: '/empresa', icon: Building2, permission: 'company.manage' },

@@ -155,6 +155,16 @@ export interface CashRegisterResponse {
   activo: boolean;
 }
 
+export interface CashMovementResponse {
+  id: string;
+  cash_session_id: string;
+  tipo: string;
+  monto: string;
+  motivo: string;
+  usuario_id: string;
+  created_at: string;
+}
+
 export interface CashSessionResponse {
   id: string;
   cash_register_id: string;

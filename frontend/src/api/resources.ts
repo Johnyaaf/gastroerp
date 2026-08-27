@@ -13,6 +13,7 @@
 import { apiRequest } from './client'
 import type {
   CancellationReasonResponse,
+  CashMovementResponse,
   CashRegisterResponse,
   CashSessionResponse,
   CategoryResponse,
@@ -510,6 +511,44 @@ export interface OpenCashSessionPayload {
 
 export const openCashSession = (payload: OpenCashSessionPayload): Promise<CashSessionResponse> =>
   apiRequest('/cash-sessions', { method: 'POST', body: payload })
+
+/** Desglose de pagos del turno (08_MODULE_03_CAJA_SPEC.md §H, Bloque 3):
+ * lista plana paginada — sin agregado server-side (propina/total por medio
+ * se suman client-side, decisión explícita ya documentada, §7.6). */
+export const listCashSessionPayments = (
+  cashSessionId: string,
+  params?: ListParams,
+): Promise<Page<PaymentResponse>> => apiRequest(withQuery(`/cash-sessions/${cashSessionId}/payments`, params))
+
+export const listCashMovements = (
+  cashSessionId: string,
+  params?: ListParams,
+): Promise<Page<CashMovementResponse>> =>
+  apiRequest(withQuery(`/cash-sessions/${cashSessionId}/movements`, params))
+
+export interface CreateCashMovementPayload {
+  tipo: 'ingreso' | 'egreso' | 'retiro'
+  monto: string
+  motivo: string
+}
+
+export const createCashMovement = (
+  cashSessionId: string,
+  payload: CreateCashMovementPayload,
+): Promise<CashMovementResponse> =>
+  apiRequest(`/cash-sessions/${cashSessionId}/movements`, { method: 'POST', body: payload })
+
+export interface CloseCashSessionPayload {
+  efectivo_contado: string
+}
+
+/** `efectivo_esperado`/`diferencia` siempre calculados por el backend
+ * (§F.7) — nunca por el cliente; acá solo se envía `efectivo_contado`. */
+export const closeCashSession = (
+  cashSessionId: string,
+  payload: CloseCashSessionPayload,
+): Promise<CashSessionResponse> =>
+  apiRequest(`/cash-sessions/${cashSessionId}/close`, { method: 'POST', body: payload })
 
 /**
  * GET /cancellation-reasons devuelve un array plano, no el sobre `Page<T>`

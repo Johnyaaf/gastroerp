@@ -16,6 +16,7 @@ import { EstacionesPage } from '@/pages/EstacionesPage'
 import { MediosDePagoPage } from '@/pages/MediosDePagoPage'
 import { TerminalesPage } from '@/pages/TerminalesPage'
 import { CajasPage } from '@/pages/CajasPage'
+import { HistorialTurnosPage } from '@/pages/HistorialTurnosPage'
 import { MotivosCancelacionPage } from '@/pages/MotivosCancelacionPage'
 import { MesasPage } from '@/pages/MesasPage'
 import { ProductosPage } from '@/pages/ProductosPage'
@@ -25,6 +26,7 @@ import { PosLayout } from '@/pages/pos/PosLayout'
 import { MesasPosPage } from '@/pages/pos/MesasPosPage'
 import { OrdenPosPage } from '@/pages/pos/OrdenPosPage'
 import { CocinaPosPage } from '@/pages/pos/CocinaPosPage'
+import { TurnoPosPage } from '@/pages/pos/TurnoPosPage'
 import { ForbiddenPage } from '@/pages/ForbiddenPage'
 import { NotFoundPage } from '@/pages/NotFoundPage'
 
@@ -135,6 +137,14 @@ export default function App() {
               }
             />
             <Route
+              path="turnos"
+              element={
+                <PermissionRoute permission="cash_sessions.view">
+                  <HistorialTurnosPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
               path="mesas"
               element={
                 <PermissionRoute permission="tables.view">
@@ -200,6 +210,14 @@ export default function App() {
               element={
                 <PermissionRoute permission="order_items.update_kitchen_status">
                   <CocinaPosPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="turno"
+              element={
+                <PermissionRoute permission="cash_sessions.view">
+                  <TurnoPosPage />
                 </PermissionRoute>
               }
             />
