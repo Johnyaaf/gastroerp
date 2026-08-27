@@ -125,14 +125,36 @@ describe('PosLayout — gate de turno de caja', () => {
     }
   }
 
-  it('turno ya abierto: el POS se muestra directo, sin pantalla de apertura', async () => {
-    mockUseAuth.mockReturnValue(authWithPermissions(['cash_sessions.open', 'cash_sessions.view']))
+  it('turno ya abierto: el POS se muestra directo, sin pantalla de apertura, con los links Mesas/Cocina visibles', async () => {
+    mockUseAuth.mockReturnValue(
+      authWithPermissions(['cash_sessions.open', 'cash_sessions.view', 'order_items.update_kitchen_status']),
+    )
     mockBackend({ registers: [CASH_REGISTER_1], openSessions: [makeOpenSession()] })
 
     renderLayout()
 
     await waitFor(() => expect(screen.getByText('contenido-del-pos-desbloqueado')).toBeInTheDocument())
     expect(screen.queryByText('Abrir turno de caja')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Mesas' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Cocina' })).toBeInTheDocument()
+  })
+
+  it('sin turno abierto (bloqueado): los links Mesas/Cocina no están en el DOM, aunque el usuario tenga permiso de Cocina', async () => {
+    mockUseAuth.mockReturnValue(
+      authWithPermissions([
+        'cash_sessions.open',
+        'cash_sessions.view',
+        'cash_registers.manage',
+        'order_items.update_kitchen_status',
+      ]),
+    )
+    mockBackend({ registers: [], openSessions: [] })
+
+    renderLayout()
+
+    await waitFor(() => expect(screen.getByText('No existen cajas configuradas')).toBeInTheDocument())
+    expect(screen.queryByRole('link', { name: 'Mesas' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Cocina' })).not.toBeInTheDocument()
   })
 
   it('sin turno abierto y sin cajas configuradas: con cash_registers.manage ve el CTA "Crear caja"', async () => {
@@ -159,7 +181,7 @@ describe('PosLayout — gate de turno de caja', () => {
     expect(screen.queryByRole('button', { name: 'Crear caja' })).not.toBeInTheDocument()
   })
 
-  it('sin turno abierto, con cajas: abre turno con el formulario y desbloquea el POS', async () => {
+  it('sin turno abierto, con cajas: abre turno con el formulario, desbloquea el POS y recién ahí aparece el link Mesas', async () => {
     mockUseAuth.mockReturnValue(authWithPermissions(['cash_sessions.open', 'cash_sessions.view']))
     const backend = mockBackend({ registers: [CASH_REGISTER_1], openSessions: [] })
     const user = userEvent.setup()
@@ -168,6 +190,7 @@ describe('PosLayout — gate de turno de caja', () => {
 
     await waitFor(() => expect(screen.getByText('Abrir turno de caja')).toBeInTheDocument())
     expect(screen.getByLabelText('Caja')).toHaveValue('cr-1')
+    expect(screen.queryByRole('link', { name: 'Mesas' })).not.toBeInTheDocument()
 
     await user.clear(screen.getByLabelText('Fondo inicial'))
     await user.type(screen.getByLabelText('Fondo inicial'), '15000')
@@ -175,6 +198,7 @@ describe('PosLayout — gate de turno de caja', () => {
 
     await waitFor(() => expect(screen.getByText('contenido-del-pos-desbloqueado')).toBeInTheDocument())
     expect(backend.openSessions.some((s) => s.fondo_inicial === '15000')).toBe(true)
+    expect(screen.getByRole('link', { name: 'Mesas' })).toBeInTheDocument()
   })
 
   it('409 al abrir (otro dispositivo ganó la carrera): muestra el detail real y refresca hasta desbloquear', async () => {
@@ -216,5 +240,7 @@ describe('PosLayout — gate de turno de caja', () => {
     expect(screen.queryByText('Abrir turno de caja')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Caja')).not.toBeInTheDocument()
     expect(screen.queryByText('contenido-del-pos-desbloqueado')).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Mesas' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Cocina' })).not.toBeInTheDocument()
   })
 })

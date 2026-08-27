@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 're
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/auth/AuthContext'
 import { useActiveLocation } from '@/location/LocationContext'
-import { useCashSession } from './CashSessionContext'
+import { isPosUnlocked, useCashSession } from './CashSessionContext'
 import { ApiError } from '@/api/client'
 import { listCashRegisters, openCashSession } from '@/api/resources'
 import { useApiResource } from '@/hooks/useApiResource'
@@ -29,7 +29,12 @@ export function PosSessionGate({ children }: { children: ReactNode }) {
   const { hasPermission } = useAuth()
   const cashSession = useCashSession()
 
-  if (!selectedLocationId) return <>{children}</>
+  if (isPosUnlocked(cashSession, selectedLocationId)) return <>{children}</>
+
+  // Inalcanzable en la práctica: `isPosUnlocked` ya devolvió `true` arriba
+  // si `selectedLocationId` fuera null. Solo acá para que TS angoste el
+  // tipo a `string` en `AperturaTurnoForm` de abajo.
+  if (!selectedLocationId) return null
 
   if (cashSession.loading) return <LoadingState label="Verificando turno de caja…" />
 
@@ -45,8 +50,6 @@ export function PosSessionGate({ children }: { children: ReactNode }) {
       />
     )
   }
-
-  if (cashSession.openSession) return <>{children}</>
 
   if (hasPermission('cash_sessions.open')) {
     return <AperturaTurnoForm locationId={selectedLocationId} onOpened={cashSession.reload} />

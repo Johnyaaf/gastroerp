@@ -74,3 +74,16 @@ export function useCashSession(): CashSessionState {
   if (!ctx) throw new Error('useCashSession debe usarse dentro de <CashSessionProvider>')
   return ctx
 }
+
+/**
+ * Única fuente de verdad de "¿el POS está desbloqueado?" — la misma
+ * condición que decide si `PosSessionGate` deja pasar `children` decide
+ * también si el header de `PosLayout` muestra los links "Mesas"/"Cocina"
+ * (si no, quedan visibles y clickeables sin llevar a ningún lado detrás
+ * del gate — confusión gratuita). Un solo lugar, para que ambos usos no
+ * puedan desincronizarse.
+ */
+export function isPosUnlocked(cashSession: CashSessionState, selectedLocationId: string | null): boolean {
+  if (!selectedLocationId) return true
+  return !cashSession.loading && !cashSession.error && cashSession.openSession !== null
+}

@@ -2,9 +2,10 @@ import { useState } from 'react'
 import { ArrowLeft, LogOut } from 'lucide-react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { useAuth } from '@/auth/AuthContext'
+import { useActiveLocation } from '@/location/LocationContext'
 import { LocationSelector } from '@/location/LocationSelector'
 import { CatalogProvider } from './CatalogContext'
-import { CashSessionProvider } from './CashSessionContext'
+import { CashSessionProvider, isPosUnlocked, useCashSession } from './CashSessionContext'
 import { PosSessionGate } from './PosSessionGate'
 
 /**
@@ -20,21 +21,39 @@ import { PosSessionGate } from './PosSessionGate'
  * detalle.
  *
  * `<CashSessionProvider>` (09_FRONTEND_MODULE_03_SPEC.md §1, §5, Bloque 1)
- * vive al mismo nivel, envolviendo a `<PosSessionGate>` — que bloquea el
- * `<Outlet/>` completo (Mesas/Orden/Cocina) hasta que hay un turno de caja
- * abierto en el local activo. `<CatalogProvider>` queda DENTRO del gate a
- * propósito: no tiene sentido pedir el catálogo de productos si el POS
- * todavía está bloqueado esperando la apertura de turno.
+ * envuelve TODO `PosLayout` (header incluido, no solo `<main/>`) — el header
+ * necesita saber si el POS está desbloqueado para ocultar "Mesas"/"Cocina"
+ * mientras el gate bloquea (si no, quedan visibles y clickeables sin llevar
+ * a ningún lado). `<PosSessionGate>` bloquea el `<Outlet/>` mismo hasta que
+ * hay un turno de caja abierto en el local activo; `<CatalogProvider>` queda
+ * DENTRO del gate a propósito: no tiene sentido pedir el catálogo de
+ * productos si el POS todavía está bloqueado esperando la apertura de
+ * turno. `isPosUnlocked` (mismo helper que usa el gate internamente) es la
+ * única fuente de verdad de esa condición — el header nunca la recalcula
+ * con su propia lógica.
  *
  * Navegación interna del modo POS (§D): "Mesas" siempre visible, "Cocina"
- * solo con `order_items.update_kitchen_status` — el gate real de la ruta
- * vive en `App.tsx` (`PermissionRoute`), acá solo se oculta el link.
+ * solo con `order_items.update_kitchen_status` — ambos además ocultos
+ * mientras el POS está bloqueado (Bloque 2 de Caja). El gate real de la
+ * ruta de Cocina vive en `App.tsx` (`PermissionRoute`), acá solo se oculta
+ * el link.
  */
 export function PosLayout() {
+  return (
+    <CashSessionProvider>
+      <PosLayoutContent />
+    </CashSessionProvider>
+  )
+}
+
+function PosLayoutContent() {
   const { me, logout, hasPermission } = useAuth()
+  const { selectedLocationId } = useActiveLocation()
+  const cashSession = useCashSession()
   const navigate = useNavigate()
   const [loggingOut, setLoggingOut] = useState(false)
   const canSeeCocina = hasPermission('order_items.update_kitchen_status')
+  const unlocked = isPosUnlocked(cashSession, selectedLocationId)
 
   async function handleLogout() {
     setLoggingOut(true)
@@ -62,18 +81,20 @@ export function PosLayout() {
         </div>
 
         <nav className="flex items-center gap-1">
-          <NavLink
-            to="/pos"
-            end
-            className={({ isActive }) =>
-              `rounded-md px-3 py-1.5 text-sm font-medium ${
-                isActive ? 'bg-brand-50 text-brand-700' : 'text-gray-600 hover:bg-gray-100'
-              }`
-            }
-          >
-            Mesas
-          </NavLink>
-          {canSeeCocina && (
+          {unlocked && (
+            <NavLink
+              to="/pos"
+              end
+              className={({ isActive }) =>
+                `rounded-md px-3 py-1.5 text-sm font-medium ${
+                  isActive ? 'bg-brand-50 text-brand-700' : 'text-gray-600 hover:bg-gray-100'
+                }`
+              }
+            >
+              Mesas
+            </NavLink>
+          )}
+          {unlocked && canSeeCocina && (
             <NavLink
               to="/pos/cocina"
               className={({ isActive }) =>
@@ -103,13 +124,11 @@ export function PosLayout() {
       </header>
 
       <main className="flex-1 overflow-y-auto p-4 sm:p-6">
-        <CashSessionProvider>
-          <PosSessionGate>
-            <CatalogProvider>
-              <Outlet />
-            </CatalogProvider>
-          </PosSessionGate>
-        </CashSessionProvider>
+        <PosSessionGate>
+          <CatalogProvider>
+            <Outlet />
+          </CatalogProvider>
+        </PosSessionGate>
       </main>
     </div>
   )
