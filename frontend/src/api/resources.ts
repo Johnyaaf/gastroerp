@@ -26,6 +26,7 @@ import type {
   OrderResponse,
   Page,
   PaymentMethodResponse,
+  PaymentResponse,
   PosTerminalResponse,
   ProductModifierResponse,
   ProductResponse,
@@ -610,3 +611,43 @@ export interface CancelOrderPayload {
  * las hace el backend, no el frontend (§H). */
 export const cancelOrder = (orderId: string, payload: CancelOrderPayload): Promise<OrderDetailResponse> =>
   apiRequest(`/orders/${orderId}/cancel`, { method: 'POST', body: payload })
+
+// --------------------------------------------------------------------------
+// Cobro (08_MODULE_03_CAJA_SPEC.md §H, §F.4b — 09_FRONTEND_MODULE_03_SPEC.md
+// §7.3/§7.4, Bloque 2). Contratos confirmados contra el OpenAPI real antes
+// de wirear: `monto`/`vuelto` siempre calculados server-side, nunca
+// enviados por el cliente; `propina` independiente del cuadre.
+// --------------------------------------------------------------------------
+
+export interface RegisterPaymentPayload {
+  cash_session_id: string
+  payment_method_id: string
+  monto_recibido: string
+  propina: string
+}
+
+export const registerPayment = (
+  orderId: string,
+  payload: RegisterPaymentPayload,
+): Promise<PaymentResponse> => apiRequest(`/orders/${orderId}/payments`, { method: 'POST', body: payload })
+
+export interface VoidPaymentPayload {
+  cancellation_reason_id: string
+  cancelacion_detalle?: string | null
+}
+
+/** Permiso resuelto dinámicamente server-side según el estado real de la
+ * orden: `payments.void` si `servida`, `payments.void_after_close`
+ * (exclusivo ADMIN) si `cerrada` — mismo criterio que `cancelOrderItem`. */
+export const voidPayment = (
+  orderId: string,
+  paymentId: string,
+  payload: VoidPaymentPayload,
+): Promise<PaymentResponse> =>
+  apiRequest(`/orders/${orderId}/payments/${paymentId}/void`, { method: 'POST', body: payload })
+
+/** Sin body (§H). Cuadre exacto obligatorio — 422 con el detail real
+ * ("Faltan $X…"/"Hay un excedente de $X…") si `SUM(payments.monto) !=
+ * orders.total`, nunca calculado/anticipado en el cliente. */
+export const closeOrder = (orderId: string): Promise<OrderDetailResponse> =>
+  apiRequest(`/orders/${orderId}/close`, { method: 'POST' })

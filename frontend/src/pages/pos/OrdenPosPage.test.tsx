@@ -6,11 +6,14 @@ import { setAccessToken } from '@/api/tokenStore'
 import { ToastProvider } from '@/components/ui/Toast'
 import type {
   CancellationReasonResponse,
+  CashSessionResponse,
   CategoryResponse,
   ModifierGroupResponse,
   OrderDetailResponse,
   OrderItemResponse,
   Page,
+  PaymentMethodResponse,
+  PaymentResponse,
   ProductModifierResponse,
   ProductResponse,
   ProductVariantResponse,
@@ -21,8 +24,41 @@ import { OrdenPosPage } from './OrdenPosPage'
 const mockUseAuth = vi.hoisted(() => vi.fn())
 vi.mock('@/auth/AuthContext', () => ({ useAuth: mockUseAuth }))
 
+/**
+ * `OrdenPosPage` llama `useCashSession()` (Bloque 2 de Caja) — se mockea
+ * acá en vez de envolver con `<CashSessionProvider>` real, mismo criterio
+ * ya usado para `useAuth`: este archivo prueba `OrdenPosPage` aislado, no
+ * el árbol completo de `PosLayout` (eso ya lo cubre `PosLayout.test.tsx`).
+ * Default: turno abierto — es el único escenario en el que esta pantalla
+ * es alcanzable en la práctica (el gate de Bloque 1 bloquea el resto).
+ */
+const mockUseCashSession = vi.hoisted(() => vi.fn())
+vi.mock('./CashSessionContext', () => ({ useCashSession: mockUseCashSession }))
+
+const OPEN_CASH_SESSION: CashSessionResponse = {
+  id: 'cs-1',
+  cash_register_id: 'cr-1',
+  usuario_apertura_id: 'u1',
+  fondo_inicial: '20000.00',
+  abierta_en: '2026-08-17T08:00:00Z',
+  cerrada_en: null,
+  usuario_cierre_id: null,
+  efectivo_esperado: null,
+  efectivo_contado: null,
+  diferencia: null,
+  estado: 'abierta',
+}
+
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+}
+
+/** El renglón "Saldo pendiente" del panel de Cobro — necesario porque su
+ * valor (ej. "$0.00") puede coincidir por texto con el de "Propina"
+ * (siempre "$0.00" sin propina cargada), así que `screen.getByText` solo
+ * ambiguo no alcanza para distinguirlos. */
+function saldoPendienteRow(): HTMLElement {
+  return screen.getByText('Saldo pendiente').closest('div') as HTMLElement
 }
 
 function renderAt(orderId: string) {
@@ -122,7 +158,7 @@ function makeItem(overrides: Partial<OrderItemResponse>): OrderItemResponse {
   }
 }
 
-function makeOrder(items: OrderItemResponse[]): OrderDetailResponse {
+function makeOrder(items: OrderItemResponse[], overrides: Partial<OrderDetailResponse> = {}): OrderDetailResponse {
   return {
     id: 'order-1',
     company_id: 'c1',
@@ -142,7 +178,51 @@ function makeOrder(items: OrderItemResponse[]): OrderDetailResponse {
     created_at: '2026-08-17T12:00:00Z',
     updated_at: '2026-08-17T12:00:00Z',
     items,
+    payments: [],
+    ...overrides,
   }
+}
+
+function makePayment(overrides: Partial<PaymentResponse> = {}): PaymentResponse {
+  return {
+    id: 'pay-1',
+    order_id: 'order-1',
+    cash_session_id: OPEN_CASH_SESSION.id,
+    payment_method_id: 'pm-efectivo',
+    pos_terminal_id: null,
+    usuario_id: 'u1',
+    monto: '2000.00',
+    monto_recibido: '2000.00',
+    vuelto: '0.00',
+    propina: '0.00',
+    numero_operacion: null,
+    codigo_autorizacion: null,
+    referencia_transferencia: null,
+    cancellation_reason_id: null,
+    cancelacion_detalle: null,
+    anulado: false,
+    anulado_en: null,
+    anulado_por: null,
+    created_at: '2026-08-17T12:00:00Z',
+    updated_at: '2026-08-17T12:00:00Z',
+    ...overrides,
+  }
+}
+
+const PAYMENT_METHOD_EFECTIVO: PaymentMethodResponse = {
+  id: 'pm-efectivo',
+  company_id: 'c1',
+  nombre: 'Efectivo',
+  tipo: 'efectivo',
+  activo: true,
+}
+
+const PAYMENT_METHOD_TARJETA: PaymentMethodResponse = {
+  id: 'pm-tarjeta',
+  company_id: 'c1',
+  nombre: 'Tarjeta',
+  tipo: 'tarjeta',
+  activo: true,
 }
 
 const CANCELLATION_REASONS: CancellationReasonResponse[] = [
@@ -156,6 +236,12 @@ interface MockOptions {
   productVariants?: Record<string, ProductVariantResponse[]>
   /** ids de ítem para los que send-to-kitchen debe fallar (409 simulado). */
   sendToKitchenFailFor?: string[]
+  paymentMethods?: PaymentMethodResponse[]
+  /** Fuerza que POST /orders/{id}/close devuelva este 422, sin importar el
+   * cuadre calculado — simula que el backend (única autoridad real) discrepa
+   * del cálculo optimista del cliente, ej. por un cambio entre el último
+   * refetch y el click (§9: nunca se confía en el cliente para esto). */
+  forceCloseError?: string
 }
 
 function mockBackend(options: MockOptions) {
@@ -165,9 +251,11 @@ function mockBackend(options: MockOptions) {
   }
   const productModifierGroups = options.productModifierGroups ?? {}
   const failIds = new Set(options.sendToKitchenFailFor ?? [])
+  const paymentMethods = options.paymentMethods ?? [PAYMENT_METHOD_EFECTIVO, PAYMENT_METHOD_TARJETA]
   let currentOrder: OrderDetailResponse = options.order
   const calls: { method: string; pathname: string; body?: unknown }[] = []
   let nextItemId = 1
+  let nextPaymentId = 1
 
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input))
@@ -186,6 +274,11 @@ function mockBackend(options: MockOptions) {
     }
     if (url.pathname === '/api/v1/cancellation-reasons' && method === 'GET') {
       return jsonResponse(CANCELLATION_REASONS)
+    }
+    if (url.pathname === '/api/v1/payment-methods' && method === 'GET') {
+      return jsonResponse(
+        { items: paymentMethods, total: paymentMethods.length } satisfies Page<PaymentMethodResponse>,
+      )
     }
 
     const variantsMatch = /^\/api\/v1\/products\/([^/]+)\/variants$/.exec(url.pathname)
@@ -278,6 +371,84 @@ function mockBackend(options: MockOptions) {
       return jsonResponse(currentOrder)
     }
 
+    // Cobro (Bloque 2 de Caja) — misma aritmética de cuadre que el backend
+    // real (`domain/cash/calculations.py`), para poder ejercitar pago
+    // parcial + pago que completa el saldo, y el 422 de cuadre no exacto,
+    // con datos que realmente se comportan como el contrato real.
+    if (url.pathname === `/api/v1/orders/${currentOrder.id}/payments` && method === 'POST') {
+      const paymentMethodId = body?.payment_method_id as string
+      const montoRecibido = Number(body?.monto_recibido)
+      const propina = Number(body?.propina ?? 0)
+      const pm = paymentMethods.find((m) => m.id === paymentMethodId)
+      const esEfectivo = pm?.tipo === 'efectivo'
+      const activeSum = currentOrder.payments
+        .filter((p) => !p.anulado)
+        .reduce((acc, p) => acc + Number(p.monto), 0)
+      const saldoPendiente = Number(currentOrder.total) - activeSum
+
+      if (saldoPendiente <= 0) {
+        return jsonResponse({ detail: 'La orden ya está totalmente pagada' }, 422)
+      }
+      if (!esEfectivo && montoRecibido > saldoPendiente) {
+        return jsonResponse(
+          { detail: `El monto excede el saldo pendiente de la orden ($${saldoPendiente})` },
+          422,
+        )
+      }
+      const monto = esEfectivo ? Math.min(montoRecibido, saldoPendiente) : montoRecibido
+      const vuelto = esEfectivo ? montoRecibido - monto : 0
+      const created = makePayment({
+        id: `pay-new-${nextPaymentId++}`,
+        payment_method_id: paymentMethodId,
+        monto: monto.toFixed(2),
+        monto_recibido: montoRecibido.toFixed(2),
+        vuelto: vuelto.toFixed(2),
+        propina: propina.toFixed(2),
+      })
+      currentOrder = { ...currentOrder, payments: [...currentOrder.payments, created] }
+      return jsonResponse(created, 201)
+    }
+
+    const voidMatch = /^\/api\/v1\/orders\/[^/]+\/payments\/([^/]+)\/void$/.exec(url.pathname)
+    if (voidMatch && method === 'POST') {
+      const paymentId = voidMatch[1]!
+      currentOrder = {
+        ...currentOrder,
+        payments: currentOrder.payments.map((p) =>
+          p.id === paymentId
+            ? {
+                ...p,
+                anulado: true,
+                anulado_en: '2026-08-17T13:00:00Z',
+                anulado_por: 'u1',
+                cancellation_reason_id: body?.cancellation_reason_id as string,
+                cancelacion_detalle: (body?.cancelacion_detalle as string | null) ?? null,
+              }
+            : p,
+        ),
+      }
+      const updated = currentOrder.payments.find((p) => p.id === paymentId)!
+      return jsonResponse(updated)
+    }
+
+    if (url.pathname === `/api/v1/orders/${currentOrder.id}/close` && method === 'POST') {
+      if (options.forceCloseError) {
+        return jsonResponse({ detail: options.forceCloseError }, 422)
+      }
+      const activeSum = currentOrder.payments
+        .filter((p) => !p.anulado)
+        .reduce((acc, p) => acc + Number(p.monto), 0)
+      const saldo = Number(currentOrder.total) - activeSum
+      if (saldo > 0) {
+        return jsonResponse({ detail: `Faltan $${saldo} para cuadrar el total de la orden` }, 422)
+      }
+      if (saldo < 0) {
+        return jsonResponse({ detail: `Hay un excedente de $${-saldo} sobre el total de la orden` }, 422)
+      }
+      currentOrder = { ...currentOrder, estado_servicio: 'cerrada' }
+      return jsonResponse(currentOrder)
+    }
+
     throw new Error(`Ruta no mockeada: ${method} ${url.pathname}`)
   })
 
@@ -287,6 +458,12 @@ function mockBackend(options: MockOptions) {
 describe('OrdenPosPage', () => {
   beforeEach(() => {
     setAccessToken('token-de-prueba')
+    mockUseCashSession.mockReturnValue({
+      loading: false,
+      error: null,
+      openSession: OPEN_CASH_SESSION,
+      reload: vi.fn(),
+    })
   })
 
   afterEach(() => {
@@ -486,5 +663,164 @@ describe('OrdenPosPage', () => {
     await waitFor(() => expect(screen.getByText('vista-de-mesas')).toBeInTheDocument())
     const cancelCall = calls.find((c) => c.pathname === '/api/v1/orders/order-1/cancel' && c.method === 'POST')
     expect(cancelCall?.body).toMatchObject({ cancellation_reason_id: 'reason-1' })
+  })
+
+  // --------------------------------------------------------------------
+  // Cobro (09_FRONTEND_MODULE_03_SPEC.md §7.3/§7.4, Bloque 2)
+  // --------------------------------------------------------------------
+
+  describe('anulación de pago — permisos exhaustivos por rol y estado de la orden', () => {
+    it.each([
+      {
+        label: 'servida + payments.void (CAJERO/GERENTE/ADMIN): Anular visible',
+        estado: 'servida',
+        perms: ['payments.void'],
+        expectVisible: true,
+      },
+      {
+        label: 'servida sin payments.void (GARZÓN/COCINA/BODEGA): Anular oculto',
+        estado: 'servida',
+        perms: [] as string[],
+        expectVisible: false,
+      },
+      {
+        label: 'cerrada + payments.void_after_close (ADMIN): Anular visible',
+        estado: 'cerrada',
+        perms: ['payments.void_after_close'],
+        expectVisible: true,
+      },
+      {
+        label: 'cerrada + payments.void sin .void_after_close (GERENTE): Anular oculto, no solo deshabilitado',
+        estado: 'cerrada',
+        perms: ['payments.void'],
+        expectVisible: false,
+      },
+      {
+        label: 'cerrada sin ningún permiso de anulación (CAJERO/GARZÓN): Anular oculto',
+        estado: 'cerrada',
+        perms: [] as string[],
+        expectVisible: false,
+      },
+    ])('$label', async ({ estado, perms, expectVisible }) => {
+      mockUseAuth.mockReturnValue({ hasPermission: (code: string) => perms.includes(code) })
+      const payment = makePayment({ id: 'pay-1', monto: '2000.00' })
+      mockBackend({
+        order: makeOrder([], { estado_servicio: estado, total: '2000.00', payments: [payment] }),
+      })
+
+      renderAt('order-1')
+
+      await screen.findByText('Efectivo')
+      if (expectVisible) {
+        expect(screen.getByRole('button', { name: 'Anular' })).toBeInTheDocument()
+      } else {
+        expect(screen.queryByRole('button', { name: 'Anular' })).not.toBeInTheDocument()
+      }
+    })
+
+    it('un pago ya anulado nunca muestra "Anular", sin importar el permiso', async () => {
+      mockUseAuth.mockReturnValue({ hasPermission: () => true })
+      const payment = makePayment({ id: 'pay-1', monto: '2000.00', anulado: true, anulado_en: '2026-08-17T13:00:00Z' })
+      mockBackend({
+        order: makeOrder([], { estado_servicio: 'servida', total: '2000.00', payments: [payment] }),
+      })
+
+      renderAt('order-1')
+
+      await screen.findByText('Efectivo')
+      expect(screen.getByText('Anulado')).toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Anular' })).not.toBeInTheDocument()
+    })
+  })
+
+  it('pago parcial seguido de pago que completa el saldo: llega a $0.00 y habilita Cerrar orden', async () => {
+    mockUseAuth.mockReturnValue({
+      hasPermission: (code: string) => ['payments.create', 'orders.close'].includes(code),
+    })
+    mockBackend({ order: makeOrder([], { estado_servicio: 'servida', total: '10000.00' }) })
+    const user = userEvent.setup()
+
+    renderAt('order-1')
+
+    expect(await screen.findByRole('button', { name: 'Cerrar orden' })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: 'Cobrar' }))
+    let dialog = await screen.findByRole('dialog', { name: 'Registrar pago' })
+    const montoInput = await within(dialog).findByLabelText('Monto recibido')
+    await user.clear(montoInput)
+    await user.type(montoInput, '4000')
+    await user.click(within(dialog).getByRole('button', { name: 'Registrar pago' }))
+
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(within(saldoPendienteRow()).getByText('$6000.00')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Cerrar orden' })).toBeDisabled()
+
+    await user.click(screen.getByRole('button', { name: 'Cobrar' }))
+    dialog = await screen.findByRole('dialog', { name: 'Registrar pago' })
+    const montoInput2 = await within(dialog).findByLabelText('Monto recibido')
+    // Prellenado con el saldo pendiente real (post-refetch), editable.
+    expect(montoInput2).toHaveValue(6000)
+    await user.click(within(dialog).getByRole('button', { name: 'Registrar pago' }))
+
+    await waitFor(() => expect(within(saldoPendienteRow()).getByText('$0.00')).toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'Cerrar orden' })).toBeEnabled()
+  })
+
+  it('cierre rechazado por cuadre no exacto: muestra el detail real del backend tal cual, sin interpretarlo', async () => {
+    mockUseAuth.mockReturnValue({
+      hasPermission: (code: string) => ['payments.create', 'orders.close'].includes(code),
+    })
+    const payment = makePayment({ id: 'pay-1', monto: '10000.00' })
+    mockBackend({
+      order: makeOrder([], { estado_servicio: 'servida', total: '10000.00', payments: [payment] }),
+      forceCloseError: 'Faltan $6000 para cuadrar el total de la orden',
+    })
+    const user = userEvent.setup()
+
+    renderAt('order-1')
+
+    const closeButton = await screen.findByRole('button', { name: 'Cerrar orden' })
+    expect(closeButton).toBeEnabled()
+    await user.click(closeButton)
+
+    await waitFor(() =>
+      expect(screen.getByText('Faltan $6000 para cuadrar el total de la orden')).toBeInTheDocument(),
+    )
+  })
+
+  it('vuelto: no se muestra hasta que el backend responde, y coincide exactamente con lo que devuelve', async () => {
+    mockUseAuth.mockReturnValue({
+      hasPermission: (code: string) => ['payments.create', 'orders.close'].includes(code),
+    })
+    mockBackend({ order: makeOrder([], { estado_servicio: 'servida', total: '10000.00' }) })
+    const user = userEvent.setup()
+
+    renderAt('order-1')
+
+    await user.click(await screen.findByRole('button', { name: 'Cobrar' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Registrar pago' })
+    const montoInput = await within(dialog).findByLabelText('Monto recibido')
+    await user.clear(montoInput)
+    await user.type(montoInput, '15000')
+
+    // Antes de enviar: ningún vuelto calculado/mostrado en el cliente.
+    expect(screen.queryByText(/Vuelto/)).not.toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Registrar pago' }))
+
+    await waitFor(() => expect(screen.getByText('Vuelto a entregar: $5000.00')).toBeInTheDocument())
+  })
+
+  it('Cobrar no aparece sin turno de caja abierto (CashSessionContext)', async () => {
+    mockUseCashSession.mockReturnValue({ loading: false, error: null, openSession: null, reload: vi.fn() })
+    mockUseAuth.mockReturnValue({
+      hasPermission: (code: string) => ['payments.create', 'orders.close'].includes(code),
+    })
+    mockBackend({ order: makeOrder([], { estado_servicio: 'servida', total: '10000.00' }) })
+
+    renderAt('order-1')
+
+    await screen.findByText('Cobro')
+    expect(screen.queryByRole('button', { name: 'Cobrar' })).not.toBeInTheDocument()
   })
 })

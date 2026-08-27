@@ -5,12 +5,15 @@
  * resultados silenciosamente ante un typo. El frontend se autoimpone el
  * enum real para no poder mandar un valor inválido sin darse cuenta).
  *
- * `cerrada` existe en el enum del backend por compatibilidad futura con el
- * Módulo de Caja, pero ningún caso de uso de este módulo la produce nunca
- * (§F) — el frontend no la contempla, tal como indica la spec.
+ * `cerrada` (09_FRONTEND_MODULE_03_SPEC.md §7.4, Bloque 2 de Caja): ajuste
+ * mecánico sobre el comentario anterior — cuando este archivo se escribió,
+ * ningún caso de uso del frontend producía `cerrada` todavía (era exclusivo
+ * del backend). Desde Bloque 2, `POST /orders/{id}/close` sí la produce
+ * (`PaymentPanel`), así que el frontend la contempla como cualquier otro
+ * estado real.
  */
 
-export const ORDER_SERVICE_STATES = ['abierta', 'en_preparacion', 'servida', 'anulada'] as const
+export const ORDER_SERVICE_STATES = ['abierta', 'en_preparacion', 'servida', 'cerrada', 'anulada'] as const
 export type OrderServiceState = (typeof ORDER_SERVICE_STATES)[number]
 
 /** Subconjunto de estados de orden que corresponden a una mesa/orden con

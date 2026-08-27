@@ -21,9 +21,11 @@ import { PageHeader } from '@/components/layout/PageHeader'
 import { LoadingState, ErrorState } from '@/components/ui/States'
 import { Card, CardBody, CardHeader } from '@/components/ui/Card'
 import { Button } from '@/components/ui/Button'
+import { useCashSession } from './CashSessionContext'
 import { useCatalog } from './CatalogContext'
 import { CatalogPanel } from './CatalogPanel'
 import { OrderPanel, type SendResult } from './OrderPanel'
+import { PaymentPanel } from './PaymentPanel'
 import { ProductPickerModal, type ProductSelection } from './ProductPickerModal'
 import { CancellationModal, type CancellationPayload } from './CancellationModal'
 
@@ -44,10 +46,16 @@ export function OrdenPosPage() {
   const { hasPermission } = useAuth()
   const toast = useToast()
   const catalog = useCatalog()
+  const cashSession = useCashSession()
   const canManageItems = hasPermission('order_items.manage')
   const canCancelInProgress = hasPermission('order_items.cancel_in_progress')
   const canDeliver = hasPermission('order_items.deliver')
   const canCancelOrder = hasPermission('orders.cancel')
+  const canCreatePayment = hasPermission('payments.create')
+  const canCloseOrderPerm = hasPermission('orders.close')
+  const canVoidServida = hasPermission('payments.void')
+  const canVoidAfterClose = hasPermission('payments.void_after_close')
+  const cashSessionId = cashSession.openSession?.id ?? null
 
   const [order, setOrder] = useState<OrderDetailResponse | null>(null)
   const [loading, setLoading] = useState(true)
@@ -217,6 +225,11 @@ export function OrdenPosPage() {
 
   if (!order) return null
 
+  // Card de Cobro (§7.3): visible si ya hay pagos que mostrar (para poder
+  // anularlos aunque la orden haya avanzado de estado) o si todavía se
+  // puede cobrar — no se muestra vacía sin nada accionable ni que mostrar.
+  const showPaymentPanel = order.payments.length > 0 || (order.estado_servicio === 'servida' && canCreatePayment)
+
   return (
     <div className="flex flex-col gap-6">
       <PageHeader
@@ -250,35 +263,54 @@ export function OrdenPosPage() {
           </CardBody>
         </Card>
 
-        <Card>
-          <CardHeader
-            title="Orden"
-            action={
-              canCancelOrder &&
-              !isCancelled && (
-                <Button type="button" variant="danger" size="sm" onClick={() => setCancelOrderOpen(true)}>
-                  Anular orden
-                </Button>
-              )
-            }
-          />
-          <CardBody>
-            <OrderPanel
-              order={order}
-              canManageItems={canManageItems}
-              canCancelInProgress={canCancelInProgress}
-              canDeliver={canDeliver}
-              onCancelItem={setCancelTarget}
-              cancelingItemId={cancelingItem ? cancelTarget?.id ?? null : null}
-              onDeliverItem={(item) => void handleDeliverItem(item)}
-              deliveringItemId={deliveringItemId}
-              onSendToKitchen={() => void handleSendToKitchen()}
-              sending={sending}
-              sendResults={sendResults}
-              onDismissResults={() => setSendResults(null)}
+        <div className="flex flex-col gap-6">
+          <Card>
+            <CardHeader
+              title="Orden"
+              action={
+                canCancelOrder &&
+                !isCancelled && (
+                  <Button type="button" variant="danger" size="sm" onClick={() => setCancelOrderOpen(true)}>
+                    Anular orden
+                  </Button>
+                )
+              }
             />
-          </CardBody>
-        </Card>
+            <CardBody>
+              <OrderPanel
+                order={order}
+                canManageItems={canManageItems}
+                canCancelInProgress={canCancelInProgress}
+                canDeliver={canDeliver}
+                onCancelItem={setCancelTarget}
+                cancelingItemId={cancelingItem ? cancelTarget?.id ?? null : null}
+                onDeliverItem={(item) => void handleDeliverItem(item)}
+                deliveringItemId={deliveringItemId}
+                onSendToKitchen={() => void handleSendToKitchen()}
+                sending={sending}
+                sendResults={sendResults}
+                onDismissResults={() => setSendResults(null)}
+              />
+            </CardBody>
+          </Card>
+
+          {showPaymentPanel && (
+            <Card>
+              <CardHeader title="Cobro" />
+              <CardBody>
+                <PaymentPanel
+                  order={order}
+                  canCreatePayment={canCreatePayment}
+                  canCloseOrder={canCloseOrderPerm}
+                  canVoidServida={canVoidServida}
+                  canVoidAfterClose={canVoidAfterClose}
+                  cashSessionId={cashSessionId}
+                  onOrderChanged={() => void fetchOrder()}
+                />
+              </CardBody>
+            </Card>
+          )}
+        </div>
       </div>
 
       <ProductPickerModal

@@ -95,6 +95,7 @@ function makeOrder(overrides: Partial<OrderDetailResponse> & { items: OrderItemR
     anulada_por: null,
     created_at: '2026-08-17T12:00:00Z',
     updated_at: '2026-08-17T12:00:00Z',
+    payments: [],
     ...overrides,
   }
 }

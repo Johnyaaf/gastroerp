@@ -260,9 +260,36 @@ export interface OrderResponse {
   updated_at: string;
 }
 
+export interface PaymentResponse {
+  id: string;
+  order_id: string;
+  cash_session_id: string;
+  payment_method_id: string;
+  pos_terminal_id: string | null;
+  usuario_id: string;
+  monto: string;
+  monto_recibido: string | null;
+  vuelto: string | null;
+  propina: string;
+  numero_operacion: string | null;
+  codigo_autorizacion: string | null;
+  referencia_transferencia: string | null;
+  cancellation_reason_id: string | null;
+  cancelacion_detalle: string | null;
+  anulado: boolean;
+  anulado_en: string | null;
+  anulado_por: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 /** Solo POST /orders, POST /orders/{id}/cancel y GET /orders/{id} devuelven
  * esta forma (con items[] anidados) — GET /orders (listado) devuelve
- * OrderResponse liviano, sin items (06_MODULE_02_SPEC.md §H, verificado). */
+ * OrderResponse liviano, sin items (06_MODULE_02_SPEC.md §H, verificado).
+ * `payments[]` (08_MODULE_03_CAJA_SPEC.md v1.5 §H, Bloque 2 del frontend de
+ * Caja): siempre presente, lista vacía si no hay pagos, nunca omitido —
+ * mismo criterio que `items`. */
 export interface OrderDetailResponse extends OrderResponse {
   items: OrderItemResponse[];
+  payments: PaymentResponse[];
 }

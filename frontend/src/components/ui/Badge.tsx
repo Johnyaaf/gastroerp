@@ -90,6 +90,7 @@ const ORDER_SERVICE_STATE_LABELS: Record<OrderServiceState, string> = {
   abierta: 'Abierta',
   en_preparacion: 'En preparación',
   servida: 'Servida',
+  cerrada: 'Cerrada',
   anulada: 'Anulada',
 }
 
@@ -97,12 +98,13 @@ const ORDER_SERVICE_STATE_TONES: Record<OrderServiceState, Tone> = {
   abierta: 'info',
   en_preparacion: 'warning',
   servida: 'success',
+  cerrada: 'neutral',
   anulada: 'danger',
 }
 
-/** `orders.estado_servicio` — `cerrada` no se contempla (nunca la produce
- * este módulo, §F); si algún día llegara igual, se muestra el valor crudo
- * en gris en vez de romper la pantalla. */
+/** `orders.estado_servicio` — valor desconocido (no en el enum real) se
+ * muestra crudo en gris en vez de romper la pantalla, no debería ocurrir
+ * nunca en la práctica. */
 export function OrderServiceStatusBadge({ estado }: { estado: OrderServiceState | string }) {
   const isKnown = (ORDER_SERVICE_STATE_LABELS as Record<string, string>)[estado] !== undefined
   if (!isKnown) return <Badge tone="neutral">{estado}</Badge>
