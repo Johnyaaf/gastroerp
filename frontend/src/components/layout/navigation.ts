@@ -30,9 +30,21 @@ import {
  * solo lectura (historial), no una acción operativa del POS en curso —
  * mismo criterio que separó "Cajas" del modo POS; el turno EN CURSO
  * (movimientos/cierre, §7.5/§7.6) sí vive en el POS (`/pos/turno`), porque
- * ese es un flujo activo atado al turno abierto. Placement no cerrado
- * explícitamente en el spec — decisión razonada, documentada acá por si
- * hay que revisarla.
+ * ese es un flujo activo atado al turno abierto.
+ *
+ * Placement de "Turnos" **confirmado, no es un gap** (verificado después
+ * de cerrar el Bloque 3, con evidencia real de código — no hay ninguna
+ * "agrupación Configuración" implementada en `Sidebar.tsx`: cada `NavItem`
+ * se filtra individualmente por su propio `permission` vía
+ * `hasAnyPermission`, sin noción de grupo/sección. `05_FRONTEND_MODULE_01_SPEC.md
+ * §1` describe una agrupación visual en la documentación, pero el código
+ * nunca la implementó como mecanismo de visibilidad — la visibilidad real
+ * es 100% por permiso individual). CAJERO tiene `cash_sessions.view` en su
+ * preset (`backend/gastroerp/domain/permissions/catalog.py`,
+ * `_CASH_SESSIONS_ALL_PERMISSIONS` vía `_CAJA_CAJERO_PERMISSIONS`), así que
+ * SÍ ve este ítem y SÍ puede navegar a `/turnos` — no queda atrapado detrás
+ * de ningún panel administrativo oculto para su rol. Test dedicado:
+ * `pages/HistorialTurnosPage.access.test.tsx`.
  */
 export interface NavItem {
   label: string
