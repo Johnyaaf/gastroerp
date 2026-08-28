@@ -63,7 +63,7 @@ async def _setup(db_session):
     category = await make_category(db_session, company)
     product = await make_product(db_session, company, category)
     unit = await make_unit_of_measure(db_session, company)
-    ingredient = await make_ingredient(db_session, company, location, unit)
+    ingredient = await make_ingredient(db_session, company, unit)
     admin, roles = await _admin(db_session, company, location)
     return company, location, product, unit, ingredient, admin, roles
 

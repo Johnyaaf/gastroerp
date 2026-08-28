@@ -33,7 +33,7 @@ from gastroerp.domain.cash.models import CashRegister
 from gastroerp.domain.categories.models import Category
 from gastroerp.domain.companies.models import Company
 from gastroerp.domain.companies.validators import compute_check_digit
-from gastroerp.domain.ingredients.models import Ingredient
+from gastroerp.domain.ingredients.models import Ingredient, IngredientStock
 from gastroerp.domain.kitchen_stations.models import KitchenStation
 from gastroerp.domain.locations.models import Location
 from gastroerp.domain.payment_methods.models import PaymentMethod
@@ -239,27 +239,46 @@ async def make_unit_of_measure(
 async def make_ingredient(
     session: AsyncSession,
     company: Company,
-    location: Location,
     unit: UnitOfMeasure,
     *,
     nombre: str = "Tomate",
-    stock_minimo: Decimal = Decimal("0"),
     activo: bool = True,
 ) -> Ingredient:
+    """Company-scoped desde 10_MODULE_04_SPEC.md v1.3 (corrección post-
+    Incremento 2) — sin `location_id`/campos de stock, ver `make_ingredient_stock`
+    para la fila location-scoped correspondiente."""
     ingredient = Ingredient(
         id=uuid.uuid4(),
         company_id=company.id,
-        location_id=location.id,
         nombre=nombre,
         unit_of_measure_id=unit.id,
-        stock_actual=Decimal("0"),
-        costo_promedio_ponderado=Decimal("0"),
-        stock_minimo=stock_minimo,
         activo=activo,
     )
     session.add(ingredient)
     await session.flush()
     return ingredient
+
+
+async def make_ingredient_stock(
+    session: AsyncSession,
+    ingredient: Ingredient,
+    location: Location,
+    *,
+    stock_actual: Decimal = Decimal("0"),
+    costo_promedio_ponderado: Decimal = Decimal("0"),
+    stock_minimo: Decimal = Decimal("0"),
+) -> IngredientStock:
+    stock = IngredientStock(
+        id=uuid.uuid4(),
+        ingredient_id=ingredient.id,
+        location_id=location.id,
+        stock_actual=stock_actual,
+        costo_promedio_ponderado=costo_promedio_ponderado,
+        stock_minimo=stock_minimo,
+    )
+    session.add(stock)
+    await session.flush()
+    return stock
 
 
 async def make_recipe(

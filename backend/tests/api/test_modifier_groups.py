@@ -161,7 +161,7 @@ async def test_crear_modificador_con_ingredient_id_valido(
     company = await make_company(db_session)
     location = await make_location(db_session, company)
     unit = await make_unit_of_measure(db_session, company)
-    ingredient = await make_ingredient(db_session, company, location, unit, nombre="Queso")
+    ingredient = await make_ingredient(db_session, company, unit, nombre="Queso")
     roles = await seed_company(db_session, company)
     admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
 
@@ -222,9 +222,8 @@ async def test_editar_modificador_con_ingredient_id_de_otra_empresa_es_rechazado
     admin_a, _ = await make_user(db_session, company_a, roles_a["ADMIN"], [location_a])
 
     company_b = await make_company(db_session, razon_social="Empresa B")
-    location_b = await make_location(db_session, company_b)
     unit_b = await make_unit_of_measure(db_session, company_b)
-    ingredient_b = await make_ingredient(db_session, company_b, location_b, unit_b)
+    ingredient_b = await make_ingredient(db_session, company_b, unit_b)
 
     group_response = await client.post(
         "/api/v1/modifier-groups",

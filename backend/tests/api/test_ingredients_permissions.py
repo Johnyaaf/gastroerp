@@ -106,7 +106,7 @@ async def test_ingredients_view_permisos_por_rol(
     company = await make_company(db_session)
     location = await make_location(db_session, company)
     unit = await make_unit_of_measure(db_session, company)
-    await make_ingredient(db_session, company, location, unit)
+    await make_ingredient(db_session, company, unit)
     admin, roles = await _admin(db_session, company, location)
     actor_user, _ = await make_user(db_session, company, roles[role_code], [location])
 
@@ -137,11 +137,7 @@ async def test_ingredients_manage_create_permisos_por_rol(
 
     response = await client.post(
         "/api/v1/ingredients",
-        json={
-            "location_id": str(location.id),
-            "nombre": "Tomate",
-            "unit_of_measure_id": str(unit.id),
-        },
+        json={"nombre": "Tomate", "unit_of_measure_id": str(unit.id)},
         headers=auth_header_for(actor_user),
     )
     assert response.status_code == expected_status
@@ -165,7 +161,7 @@ async def test_ingredients_manage_deactivate_permisos_por_rol(
     company = await make_company(db_session)
     location = await make_location(db_session, company)
     unit = await make_unit_of_measure(db_session, company)
-    ingredient = await make_ingredient(db_session, company, location, unit)
+    ingredient = await make_ingredient(db_session, company, unit)
     admin, roles = await _admin(db_session, company, location)
     actor_user, _ = await make_user(db_session, company, roles[role_code], [location])
 
@@ -182,7 +178,7 @@ async def test_cajero_puede_ver_pero_no_crear_ingredientes(
     company = await make_company(db_session)
     location = await make_location(db_session, company)
     unit = await make_unit_of_measure(db_session, company)
-    await make_ingredient(db_session, company, location, unit)
+    await make_ingredient(db_session, company, unit)
     roles = await seed_company(db_session, company)
     cajero, _ = await make_user(db_session, company, roles["CAJERO"], [location])
     headers = auth_header_for(cajero)
@@ -192,7 +188,7 @@ async def test_cajero_puede_ver_pero_no_crear_ingredientes(
 
     create_response = await client.post(
         "/api/v1/ingredients",
-        json={"location_id": str(location.id), "nombre": "Tomate", "unit_of_measure_id": str(unit.id)},
+        json={"nombre": "Tomate", "unit_of_measure_id": str(unit.id)},
         headers=headers,
     )
     assert create_response.status_code == 403
@@ -213,7 +209,7 @@ async def test_bodega_puede_crear_y_gestionar_ingredientes(
 
     create_response = await client.post(
         "/api/v1/ingredients",
-        json={"location_id": str(location.id), "nombre": "Tomate", "unit_of_measure_id": str(unit.id)},
+        json={"nombre": "Tomate", "unit_of_measure_id": str(unit.id)},
         headers=headers,
     )
     assert create_response.status_code == 201

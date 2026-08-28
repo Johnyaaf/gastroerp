@@ -1,9 +1,9 @@
-"""Endpoints de ingredientes (10_MODULE_04_SPEC.md §D, §H)."""
+"""Endpoints de ingredientes (10_MODULE_04_SPEC.md v1.3 §D, §H). Company-scoped
+desde la corrección v1.3 — ver `domain/ingredients/models.py`."""
 
 import uuid
-from decimal import Decimal
 
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Request, status
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,27 +19,20 @@ router = APIRouter(prefix="/ingredients", tags=["ingredients"])
 
 
 class IngredientCreateRequest(BaseModel):
-    location_id: uuid.UUID
     nombre: str = Field(min_length=1, max_length=255)
     unit_of_measure_id: uuid.UUID
-    stock_minimo: Decimal = Field(ge=0, default=Decimal("0"))
 
 
 class IngredientUpdateRequest(BaseModel):
     nombre: str | None = Field(default=None, min_length=1, max_length=255)
     unit_of_measure_id: uuid.UUID | None = None
-    stock_minimo: Decimal | None = Field(default=None, ge=0)
 
 
 class IngredientResponse(BaseModel):
     id: uuid.UUID
     company_id: uuid.UUID
-    location_id: uuid.UUID
     nombre: str
     unit_of_measure_id: uuid.UUID
-    stock_actual: Decimal
-    costo_promedio_ponderado: Decimal
-    stock_minimo: Decimal
     activo: bool
 
     @classmethod
@@ -47,12 +40,8 @@ class IngredientResponse(BaseModel):
         return cls(
             id=ingredient.id,
             company_id=ingredient.company_id,
-            location_id=ingredient.location_id,
             nombre=ingredient.nombre,
             unit_of_measure_id=ingredient.unit_of_measure_id,
-            stock_actual=ingredient.stock_actual,
-            costo_promedio_ponderado=ingredient.costo_promedio_ponderado,
-            stock_minimo=ingredient.stock_minimo,
             activo=ingredient.activo,
         )
 
@@ -63,13 +52,12 @@ def _client_ip(request: Request) -> str | None:
 
 @router.get("", response_model=Page[IngredientResponse])
 async def list_ingredients(
-    location_id: uuid.UUID | None = Query(default=None),
     auth: AuthContext = Depends(require_permission("ingredients.view")),
     pagination: PaginationParams = Depends(pagination_params),
     session: AsyncSession = Depends(get_db_session),
 ) -> Page[IngredientResponse]:
     ingredients, total = await use_cases.list_ingredients(
-        session, auth, location_id=location_id, limit=pagination.limit, offset=pagination.offset
+        session, auth, limit=pagination.limit, offset=pagination.offset
     )
     return Page(items=[IngredientResponse.from_model(i) for i in ingredients], total=total)
 
@@ -92,10 +80,8 @@ async def create_ingredient(
     session: AsyncSession = Depends(get_db_session),
 ) -> IngredientResponse:
     data = CreateIngredientInput(
-        location_id=payload.location_id,
         nombre=payload.nombre,
         unit_of_measure_id=payload.unit_of_measure_id,
-        stock_minimo=payload.stock_minimo,
     )
     ingredient = await use_cases.create_ingredient(session, auth, data, ip=_client_ip(request))
     return IngredientResponse.from_model(ingredient)
@@ -112,7 +98,6 @@ async def update_ingredient(
     data = UpdateIngredientInput(
         nombre=payload.nombre,
         unit_of_measure_id=payload.unit_of_measure_id,
-        stock_minimo=payload.stock_minimo,
     )
     ingredient = await use_cases.update_ingredient(
         session, auth, ingredient_id, data, ip=_client_ip(request)
