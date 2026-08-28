@@ -1,7 +1,8 @@
 # GastroERP — Módulo 04: Recetas / Inventario (Backend)
 
-**Versión:** 1.5 — agrega Incremento 4 (3 gaps de API acotados: stock por
-local, movimientos, override de receta por variante).
+**Versión:** 1.6 — FINAL, backend completo (4 incrementos). Cierra
+ambigüedad de `inventory.view` (CAJERO/GARZÓN/COCINA sin acceso, por
+defecto, ampliable cuando exista un caso de uso real).
 **Depende de:** `AUDITORIA_MODULO_04_RECETAS_INVENTARIO.md` (D1-D4 cerradas),
 `06_MODULE_02_SPEC.md` v1.5, `08_MODULE_03_CAJA_SPEC.md` v1.6.
 **No autoriza desarrollo todavía.**
@@ -191,9 +192,9 @@ ya aplicado en módulos anteriores):**
 | Rol | Permisos |
 |---|---|
 | ADMIN | Los 9, automático (regla de sincronización ya establecida) |
-| GERENTE | Todos los `.manage`/`.view` de este módulo |
-| BODEGA | Todos los `.manage`/`.view` de este módulo — mismo nivel que GERENTE, coherente con que este es exactamente el rol operativo dueño del inventario |
-| CAJERO, GARZÓN, COCINA | Solo `.view` (ingredients, units_of_measure, recipes) — sin `.manage`, sin `inventory.adjust`, sin `inventory_counts.manage` |
+| GERENTE | Todos los `.manage`/`.view` de este módulo, incluido `inventory.view` |
+| BODEGA | Todos los `.manage`/`.view` de este módulo, incluido `inventory.view` — mismo nivel que GERENTE, coherente con que este es exactamente el rol operativo dueño del inventario |
+| CAJERO, GARZÓN, COCINA | Solo `.view` de `ingredients`, `units_of_measure`, `recipes` — **`inventory.view` (stock por local + movimientos) queda explícitamente fuera para estos tres roles, ambigüedad encontrada y cerrada al construir el Incremento 4.** Ningún caso de uso real lo justifica todavía; se amplía con un cambio de una línea el día que exista uno (ej. una pantalla de POS mostrando disponibilidad real de stock a COCINA). |
 
 `recipes.manage`, `inventory.adjust` e `inventory_counts.manage` siguen
 sembrados en el catálogo pero **sin asignar a ningún rol no-ADMIN
