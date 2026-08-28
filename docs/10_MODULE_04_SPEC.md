@@ -78,8 +78,9 @@ coherente con la decisión ya cerrada de permitir stock negativo sin
 bloquear (§O punto 2). Nadie necesita dar de alta manualmente el stock de
 cada ingrediente en cada local antes de poder usarlo.
 
-**Retro-documentado al cerrar el Incremento 3 (decisión de Codex, no
-explícita en versiones anteriores de este spec, aceptada):** si
+**Retro-documentado al cerrar el Incremento 3, y confirmado
+explícitamente por el Product Owner en la revisión final (no queda como
+default aceptado sin más — es una decisión de negocio consciente):** si
 `products.tiene_receta = true` pero no existe ninguna versión de receta
 vigente para ese producto, `send_to_kitchen` **rechaza con 422** en vez
 de enviar a comanda sin consumir nada. Es distinto del caso de "stock
