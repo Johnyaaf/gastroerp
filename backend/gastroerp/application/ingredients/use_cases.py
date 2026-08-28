@@ -22,7 +22,7 @@ from gastroerp.application.auth.context import AuthContext
 from gastroerp.application.ingredients.dto import CreateIngredientInput, UpdateIngredientInput
 from gastroerp.domain.audit.models import AuditLog
 from gastroerp.domain.errors import NotFoundError, ValidationError
-from gastroerp.domain.ingredients.models import Ingredient
+from gastroerp.domain.ingredients.models import Ingredient, IngredientStock
 from gastroerp.domain.units_of_measure.models import UnitOfMeasure
 
 
@@ -91,6 +91,43 @@ async def get_ingredient(
     session: AsyncSession, actor: AuthContext, ingredient_id: uuid.UUID
 ) -> Ingredient:
     return await _get_ingredient_or_404(session, actor, ingredient_id)
+
+
+async def list_ingredient_stocks(
+    session: AsyncSession,
+    actor: AuthContext,
+    ingredient_id: uuid.UUID,
+    location_id: uuid.UUID | None = None,
+    *,
+    limit: int,
+    offset: int,
+) -> tuple[list[IngredientStock], int]:
+    """10_MODULE_04_SPEC.md v1.5 §K.4 (Incremento 4): primer caso de uso
+    real de `inventory.view`. Aislamiento igual al resto del sistema —
+    ADMIN sin restricción, el resto solo ve stock de sus locales
+    autorizados (`user_locations`), mismo criterio de intersección de
+    filtros que `list_ingredients` (Incremento 1) usaba antes de la
+    corrección a company-scoped: `location_id` explícito es un filtro
+    adicional, no reemplaza el filtro de alcance del actor."""
+    await _get_ingredient_or_404(session, actor, ingredient_id)
+
+    filters = [IngredientStock.ingredient_id == ingredient_id]
+    if not actor.is_admin:
+        filters.append(IngredientStock.location_id.in_(actor.location_ids))
+    if location_id is not None:
+        filters.append(IngredientStock.location_id == location_id)
+
+    total = (
+        await session.execute(select(func.count()).select_from(IngredientStock).where(*filters))
+    ).scalar_one()
+    stmt = (
+        select(IngredientStock)
+        .where(*filters)
+        .order_by(IngredientStock.location_id)
+        .limit(limit)
+        .offset(offset)
+    )
+    return list((await session.execute(stmt)).scalars().all()), total
 
 
 async def create_ingredient(

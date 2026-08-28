@@ -65,15 +65,18 @@ def test_preset_de_ingredients_por_rol(
         assert code not in preset, f"{code} NO debería estar en el preset de {role_code}"
 
 
-def test_inventory_inventory_counts_solo_estan_en_el_preset_de_admin() -> None:
+def test_inventory_adjust_e_inventory_counts_manage_solo_estan_en_el_preset_de_admin() -> None:
     """Códigos sembrados en el catálogo (ADMIN los recibe automático) pero
-    sin asignación a ningún otro rol todavía — sin caso de uso real hasta
-    los Incrementos 3/4, y sin preset cerrado en la spec.
+    sin asignación a ningún otro rol todavía — sin caso de uso real
+    (categoría B, ajustes manuales/conteo físico), y sin preset cerrado en
+    la spec.
 
     `recipes.view`/`.manage` YA NO están acá (Módulo 04 Incremento 2 cerró
-    ese preset — ver `test_recipes_permissions.py`); solo quedan diferidos
-    los códigos de `inventory.*`/`inventory_counts.manage`."""
-    deferred_codes = ("inventory.view", "inventory.adjust", "inventory_counts.manage")
+    ese preset). `inventory.view` TAMPOCO está acá desde el Incremento 4
+    (v1.5 §K.4): GERENTE/BODEGA lo reciben ahora — ver
+    `test_inventory_movements_permissions.py`/`test_ingredient_stocks_permissions.py`.
+    Solo quedan diferidos `inventory.adjust`/`inventory_counts.manage`."""
+    deferred_codes = ("inventory.adjust", "inventory_counts.manage")
     for role_code in ("GERENTE", "CAJERO", "GARZON", "COCINA", "BODEGA"):
         preset = ROLE_PERMISSION_PRESETS[role_code]
         for code in deferred_codes:

@@ -48,6 +48,18 @@ Módulo 04:
   escribe `inventory_movements` únicamente desde `send_to_kitchen`/
   `cancel_item` (ya cubiertos por `order_items.manage`/`.cancel_in_progress`),
   no agrega ningún endpoint propio de `inventory_movements` que los exija.
+- Incremento 4 (10_MODULE_04_SPEC.md v1.5 §K.4): `GET /ingredients/{id}
+  /stocks` y `GET /inventory-movements`, primeros endpoints reales que
+  exigen `inventory.view` — cierra ese gap para GERENTE/BODEGA (§F,
+  "todos los .manage/.view de este módulo", CERRADO), agregado a
+  `_OPERATIONAL_MANAGE_PERMISSIONS`/`_INVENTORY_MANAGE_PERMISSIONS`. NO se
+  agregó a `_OPERATIONAL_VIEW_PERMISSIONS` (CAJERO/GARZON/COCINA): §F solo
+  nombra "ingredients, units_of_measure, recipes" para esos 3 roles al
+  hablar de `.view`, sin mencionar `inventory` — ambigüedad real del
+  texto, resuelta con el default más restrictivo (denegado) en vez de
+  asumir; ver informe de entrega. `inventory.adjust`/`inventory_counts.manage`
+  siguen sin preset no-ADMIN — sin endpoint que los exija todavía
+  (categoría B, fuera de alcance de este incremento).
 """
 
 from dataclasses import dataclass
@@ -274,19 +286,29 @@ _OPERATIONAL_MANAGE_PERMISSIONS = (
     "units_of_measure.manage",
     "recipes.view",
     "recipes.manage",
+    # inventory.view (Incremento 4, v1.5 §K.4): "Todos los .manage/.view de
+    # este módulo" para GERENTE (§F, CERRADO) — primer endpoint real que lo
+    # exige (GET /ingredients/{id}/stocks, GET /inventory-movements). No es
+    # parte de _OPERATIONAL_VIEW_PERMISSIONS (compartida con CAJERO/GARZON/
+    # COCINA): §F solo enumera "ingredients, units_of_measure, recipes"
+    # para esos 3 roles, sin nombrar `inventory` — se interpreta como que
+    # NO lo reciben (default restrictivo ante la ambigüedad del texto, ver
+    # informe de entrega del Incremento 4).
+    "inventory.view",
 )
 
 # Módulo 04 §F (Incremento 1: ingredients.manage/units_of_measure.manage;
-# Incremento 2: recipes.manage, mismo preset ya confirmado en v1.2 — GERENTE
-# y BODEGA administran, CAJERO/GARZON/COCINA solo consultan). BODEGA es el
-# rol operativo dueño del inventario, mismo nivel que GERENTE para todo este
-# módulo. Solo los códigos ".manage" acá — el ".view" de cada uno ya le
-# llega vía _OPERATIONAL_VIEW_PERMISSIONS (evita duplicar el código en la
-# tupla).
+# Incremento 2: recipes.manage; Incremento 4: inventory.view — mismo
+# criterio que arriba, GERENTE y BODEGA administran/ven todo este módulo,
+# CAJERO/GARZON/COCINA solo consultan ingredients/units_of_measure/recipes).
+# BODEGA es el rol operativo dueño del inventario, mismo nivel que GERENTE
+# para todo este módulo. Los códigos que NO están ya en
+# _OPERATIONAL_VIEW_PERMISSIONS (evita duplicar el código en la tupla).
 _INVENTORY_MANAGE_PERMISSIONS = (
     "ingredients.manage",
     "units_of_measure.manage",
     "recipes.manage",
+    "inventory.view",
 )
 
 # Módulo 02 §G: los 7 códigos de orders/order_items, para ADMIN y GERENTE.

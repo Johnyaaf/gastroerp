@@ -88,6 +88,7 @@ class ProductVariantUpdateRequest(BaseModel):
     precio_venta_override: Decimal | None = Field(default=None, gt=0)
     sku: str | None = None
     kitchen_station_id: uuid.UUID | None = None
+    recipe_id: uuid.UUID | None = None
 
 
 class ProductVariantResponse(BaseModel):
@@ -97,6 +98,7 @@ class ProductVariantResponse(BaseModel):
     precio_venta_override: Decimal | None
     sku: str | None
     kitchen_station_id: uuid.UUID | None
+    recipe_id: uuid.UUID | None
     activo: bool
 
     @classmethod
@@ -108,6 +110,7 @@ class ProductVariantResponse(BaseModel):
             precio_venta_override=variant.precio_venta_override,
             sku=variant.sku,
             kitchen_station_id=variant.kitchen_station_id,
+            recipe_id=variant.recipe_id,
             activo=variant.activo,
         )
 
@@ -295,6 +298,8 @@ async def update_variant(
         sku=payload.sku,
         kitchen_station_id=payload.kitchen_station_id,
         kitchen_station_id_provided="kitchen_station_id" in fields_set,
+        recipe_id=payload.recipe_id,
+        recipe_id_provided="recipe_id" in fields_set,
     )
     variant = await variants.update_variant(
         session, auth, product_id, variant_id, data, ip=_client_ip(request)

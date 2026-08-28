@@ -14,6 +14,14 @@ D.8 no trae una línea "Auditoría:" explícita como el resto de las pantallas,
 pero se audita igual por consistencia con la regla general de
 01_PRODUCT_REQUIREMENTS.md §6 ("acciones sensibles siempre quedan auditadas") —
 crear/editar/eliminar una variante afecta precio y catálogo de venta.
+
+`recipe_id` (10_MODULE_04_SPEC.md v1.5 §K.4, Incremento 4 de Módulo 04):
+override opcional de receta por variante — `send_to_kitchen`
+(`application/orders/use_cases.py::_resolve_recipe_for_item`) lo usa en
+vez de la receta vigente del producto cuando está seteado (§E.1). Solo se
+edita vía `update_variant` (`products.manage`, sin permiso nuevo); no forma
+parte de `create_variant` (no fue pedido, y una variante recién creada no
+tiene por qué ya tener un override — se asigna después).
 """
 
 import uuid
@@ -35,6 +43,7 @@ from gastroerp.application.products.shared import (
 )
 from gastroerp.domain.errors import ConflictError, NotFoundError, ValidationError
 from gastroerp.domain.products.models import ProductVariant
+from gastroerp.domain.recipes.models import Recipe
 
 _VARIANT_IN_USE_FK = "fk_order_items_product_variant_id"
 # 23503 = foreign_key_violation (clase 23, Integrity Constraint Violation) —
@@ -70,6 +79,16 @@ async def _get_variant_or_404(
     return variant
 
 
+async def _assert_recipe_belongs_to_product(
+    session: AsyncSession, recipe_id: uuid.UUID, product_id: uuid.UUID
+) -> None:
+    """No se puede asignar a una variante la receta de un producto distinto
+    (10_MODULE_04_SPEC.md v1.5 §K.4, validación explícitamente pedida)."""
+    recipe = await session.get(Recipe, recipe_id)
+    if recipe is None or recipe.product_id != product_id:
+        raise ValidationError("La receta no pertenece a este producto")
+
+
 def _snapshot(variant: ProductVariant) -> dict:
     return {
         "nombre": variant.nombre,
@@ -77,6 +96,7 @@ def _snapshot(variant: ProductVariant) -> dict:
         if variant.precio_venta_override is not None
         else None,
         "sku": variant.sku,
+        "recipe_id": str(variant.recipe_id) if variant.recipe_id is not None else None,
     }
 
 
@@ -172,6 +192,11 @@ async def update_variant(
         if data.kitchen_station_id is not None:
             await assert_kitchen_station_in_company(session, actor, data.kitchen_station_id)
         variant.kitchen_station_id = data.kitchen_station_id
+
+    if data.recipe_id_provided:
+        if data.recipe_id is not None:
+            await _assert_recipe_belongs_to_product(session, data.recipe_id, product_id)
+        variant.recipe_id = data.recipe_id
 
     await write_product_audit(
         session,

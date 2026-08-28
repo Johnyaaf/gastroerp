@@ -42,3 +42,5 @@ class UpdateProductVariantInput:
     sku: str | None = None
     kitchen_station_id: uuid.UUID | None = None
     kitchen_station_id_provided: bool = False
+    recipe_id: uuid.UUID | None = None
+    recipe_id_provided: bool = False

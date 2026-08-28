@@ -1,16 +1,24 @@
-"""Tests de variantes de producto (04_MODULE_01_SPEC.md §D.8)."""
+"""Tests de variantes de producto (04_MODULE_01_SPEC.md §D.8). Los tests de
+`recipe_id` (override de receta por variante, 10_MODULE_04_SPEC.md v1.5
+§K.4, Incremento 4 de Módulo 04) están al final del archivo."""
 
 import uuid
+from decimal import Decimal
 
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from gastroerp.domain.products.models import Product
 from tests.conftest import (
     auth_header_for,
     make_category,
     make_company,
+    make_ingredient,
     make_location,
+    make_recipe,
+    make_recipe_item,
+    make_unit_of_measure,
     make_user,
     seed_company,
 )
@@ -235,3 +243,144 @@ async def test_garzon_no_puede_crear_variante(
         headers=auth_header_for(garzon),
     )
     assert response.status_code == 403
+
+
+# --------------------------------------------------------------------------
+# recipe_id (override de receta por variante, 10_MODULE_04_SPEC.md v1.5
+# §K.4, Incremento 4 de Módulo 04)
+# --------------------------------------------------------------------------
+
+
+async def _make_recipe_for_product(db_session, company, product_id_str: str):
+    """Crea una receta vigente mínima para el producto (id como string,
+    formato que devuelve la API de products) — usa las factories de
+    dominio directo, no la API de /recipes (no hace falta para este test)."""
+    product = await db_session.get(Product, uuid.UUID(product_id_str))
+    unit = await make_unit_of_measure(db_session, company)
+    ingredient = await make_ingredient(db_session, company, unit)
+    recipe = await make_recipe(db_session, product, rendimiento_porciones=1)
+    await make_recipe_item(db_session, recipe, ingredient, unit, cantidad=Decimal("1"))
+    return recipe
+
+
+@pytest.mark.asyncio
+async def test_asignar_recipe_id_valido_a_variante(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    product = await _create_product(client, admin, category)
+    recipe = await _make_recipe_for_product(db_session, company, product["id"])
+
+    create_response = await client.post(
+        f"/api/v1/products/{product['id']}/variants",
+        json={"nombre": "Grande"},
+        headers=auth_header_for(admin),
+    )
+    variant_id = create_response.json()["id"]
+    assert create_response.json()["recipe_id"] is None
+
+    update_response = await client.patch(
+        f"/api/v1/products/{product['id']}/variants/{variant_id}",
+        json={"recipe_id": str(recipe.id)},
+        headers=auth_header_for(admin),
+    )
+    assert update_response.status_code == 200
+    assert update_response.json()["recipe_id"] == str(recipe.id)
+
+    get_response = await client.get(
+        f"/api/v1/products/{product['id']}/variants", headers=auth_header_for(admin)
+    )
+    assert get_response.json()["items"][0]["recipe_id"] == str(recipe.id)
+
+
+@pytest.mark.asyncio
+async def test_asignar_recipe_id_de_producto_distinto_es_rechazado(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Validación explícitamente pedida (10_MODULE_04_SPEC.md v1.5 §K.4):
+    no se puede asignar a una variante la receta de un producto distinto."""
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    product = await _create_product(client, admin, category, sku="SKU-VARIANTE-1")
+    otro_product = await _create_product(client, admin, category, sku="SKU-VARIANTE-2", nombre="Otro")
+    receta_de_otro_producto = await _make_recipe_for_product(db_session, company, otro_product["id"])
+
+    create_response = await client.post(
+        f"/api/v1/products/{product['id']}/variants",
+        json={"nombre": "Grande"},
+        headers=auth_header_for(admin),
+    )
+    variant_id = create_response.json()["id"]
+
+    response = await client.patch(
+        f"/api/v1/products/{product['id']}/variants/{variant_id}",
+        json={"recipe_id": str(receta_de_otro_producto.id)},
+        headers=auth_header_for(admin),
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_asignar_recipe_id_inexistente_es_rechazado(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    product = await _create_product(client, admin, category)
+
+    create_response = await client.post(
+        f"/api/v1/products/{product['id']}/variants",
+        json={"nombre": "Grande"},
+        headers=auth_header_for(admin),
+    )
+    variant_id = create_response.json()["id"]
+
+    response = await client.patch(
+        f"/api/v1/products/{product['id']}/variants/{variant_id}",
+        json={"recipe_id": str(uuid.uuid4())},
+        headers=auth_header_for(admin),
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_limpiar_recipe_id_de_variante(client: AsyncClient, db_session: AsyncSession) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    roles = await seed_company(db_session, company)
+    admin, _ = await make_user(db_session, company, roles["ADMIN"], [location])
+    product = await _create_product(client, admin, category)
+    recipe = await _make_recipe_for_product(db_session, company, product["id"])
+
+    create_response = await client.post(
+        f"/api/v1/products/{product['id']}/variants",
+        json={"nombre": "Grande"},
+        headers=auth_header_for(admin),
+    )
+    variant_id = create_response.json()["id"]
+    headers = auth_header_for(admin)
+
+    await client.patch(
+        f"/api/v1/products/{product['id']}/variants/{variant_id}",
+        json={"recipe_id": str(recipe.id)},
+        headers=headers,
+    )
+
+    clear_response = await client.patch(
+        f"/api/v1/products/{product['id']}/variants/{variant_id}",
+        json={"recipe_id": None},
+        headers=headers,
+    )
+    assert clear_response.status_code == 200
+    assert clear_response.json()["recipe_id"] is None

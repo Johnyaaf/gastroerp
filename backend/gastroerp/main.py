@@ -20,6 +20,7 @@ from gastroerp.api.v1 import (
     companies,
     health,
     ingredients,
+    inventory_movements,
     kitchen_stations,
     locations,
     modifier_groups,
@@ -78,3 +79,4 @@ gastroerp.include_router(payments.router, prefix="/api/v1")
 gastroerp.include_router(units_of_measure.router, prefix="/api/v1")
 gastroerp.include_router(ingredients.router, prefix="/api/v1")
 gastroerp.include_router(recipes.router, prefix="/api/v1")
+gastroerp.include_router(inventory_movements.router, prefix="/api/v1")
