@@ -29,6 +29,7 @@ from gastroerp.domain.cash import models as cash_models  # noqa: F401
 from gastroerp.domain.units_of_measure import models as units_of_measure_models  # noqa: F401
 from gastroerp.domain.ingredients import models as ingredients_models  # noqa: F401
 from gastroerp.domain.recipes import models as recipes_models  # noqa: F401
+from gastroerp.domain.inventory_movements import models as inventory_movements_models  # noqa: F401
 
 config = context.config
 if config.config_file_name is not None:

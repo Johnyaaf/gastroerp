@@ -38,6 +38,16 @@ Módulo 04:
   `ingredients.*`/`units_of_measure.*`. `inventory.*`/`inventory_counts.manage`
   siguen sin preset no-ADMIN: su caso de uso real llega en los
   Incrementos 3/4, no en este.
+- Incremento 3 (10_MODULE_04_SPEC.md v1.3 §E.1/§E.3, §O punto 1): consumo
+  real de inventario en `send_to_kitchen` + reversión en `cancel_item`
+  (Módulo 02). Ningún código nuevo — solo se amplía el alcance de
+  `order_items.cancel_in_progress` (ya existente desde Módulo 02
+  Incremento 1) para cubrir `recibido` en adelante, no solo
+  `en_preparacion`/`listo`. `inventory.view`/`inventory.adjust`/
+  `inventory_counts.manage` SIGUEN sin preset no-ADMIN: este incremento
+  escribe `inventory_movements` únicamente desde `send_to_kitchen`/
+  `cancel_item` (ya cubiertos por `order_items.manage`/`.cancel_in_progress`),
+  no agrega ningún endpoint propio de `inventory_movements` que los exija.
 """
 
 from dataclasses import dataclass
@@ -119,7 +129,7 @@ PERMISSIONS_CATALOG: tuple[PermissionDef, ...] = (
     PermissionDef(
         "order_items.manage",
         "pos.order_items",
-        "Agregar ítems a una orden y cancelarlos desde nuevo/recibido",
+        "Agregar ítems a una orden y cancelarlos desde nuevo (sin consumo de inventario)",
     ),
     PermissionDef(
         "order_items.update_kitchen_status",
@@ -132,7 +142,9 @@ PERMISSIONS_CATALOG: tuple[PermissionDef, ...] = (
     PermissionDef(
         "order_items.cancel_in_progress",
         "pos.order_items",
-        "Cancelar un ítem en en_preparacion o listo (exclusivo GERENTE/ADMIN, con motivo)",
+        "Cancelar un ítem desde recibido en adelante — ya consumió inventario real "
+        "(exclusivo GERENTE/ADMIN, con motivo; ampliado en Módulo 04 Incremento 3, "
+        "antes solo en_preparacion/listo)",
     ),
     # --- Módulo 03, Incremento 1: turnos de caja, movimientos manuales ---
     PermissionDef("cash_sessions.open", "caja.cash_sessions", "Abrir turno de caja"),

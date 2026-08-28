@@ -12,9 +12,18 @@ usada tanto por los tests de este módulo como por
 `application/orders/use_cases.py::cancel_item`, para que ambos no puedan
 divergir.
 
-Incremento 3: se agrega la cancelabilidad de `orders.estado_servicio`
-(anulación de orden completa, `orders.cancel`) — cualquier estado no
-terminal (abierta/en_preparacion/servida).
+Incremento 3 (Módulo 02): se agrega la cancelabilidad de
+`orders.estado_servicio` (anulación de orden completa, `orders.cancel`) —
+cualquier estado no terminal (abierta/en_preparacion/servida).
+
+Incremento 3 (Módulo 04, 10_MODULE_04_SPEC.md v1.3 §E.3/§O punto 1):
+`order_items.cancel_in_progress` se amplía para cubrir `recibido` en
+adelante — antes solo `en_preparacion`/`listo`. El límite de permiso pasa a
+coincidir exactamente con el límite de consumo real de inventario
+(`application/orders/use_cases.py::send_to_kitchen`, que consume en la
+transición `nuevo -> recibido`): `nuevo` (sin consumo todavía,
+`order_items.manage` alcanza), `recibido` en adelante (consumo real ya
+ocurrido, requiere `cancel_in_progress`, GERENTE/ADMIN).
 """
 
 ORDER_ITEM_STATES: tuple[str, ...] = (
@@ -53,15 +62,18 @@ def prerequisite_state(target_estado: str) -> str | None:
     return _PREREQUISITE_STATE.get(target_estado)
 
 
-# Cancelación escalonada por estado y permiso (decisión cerrada §O):
-# - nuevo/recibido ("pendiente"): order_items.manage.
-# - en_preparacion/listo: exclusivamente order_items.cancel_in_progress
-#   (GERENTE/ADMIN), motivo obligatorio sin excepción, siempre auditado.
+# Cancelación escalonada por estado y permiso (decisión cerrada §O, límite
+# ampliado en el Incremento 3 de Módulo 04 — ver docstring del módulo):
+# - nuevo (sin consumo de inventario todavía): order_items.manage.
+# - recibido/en_preparacion/listo (consumo real ya ocurrido en la
+#   transición nuevo -> recibido): exclusivamente
+#   order_items.cancel_in_progress (GERENTE/ADMIN), motivo obligatorio sin
+#   excepción, siempre auditado.
 # - entregado/cancelado: ninguna vía, sin importar el permiso que tenga el
 #   actor — no es una cuestión de permiso, es una transición inexistente.
 _CANCELLATION_PERMISSION_BY_STATE: dict[str, str] = {
     "nuevo": "order_items.manage",
-    "recibido": "order_items.manage",
+    "recibido": "order_items.cancel_in_progress",
     "en_preparacion": "order_items.cancel_in_progress",
     "listo": "order_items.cancel_in_progress",
 }
@@ -79,7 +91,7 @@ def required_cancellation_permission(estado: str) -> str | None:
 def is_cancellable_in_simple_flow(estado: str) -> bool:
     """
     True si `estado` puede cancelarse con el flujo simplificado (tramo
-    nuevo/recibido, `order_items.manage`, sin escalamiento de permiso).
+    `nuevo`, `order_items.manage`, sin escalamiento de permiso).
     Conservada por compatibilidad y como forma legible de consultar el
     tramo simple sin importar el código de permiso literal.
     """
@@ -88,7 +100,8 @@ def is_cancellable_in_simple_flow(estado: str) -> bool:
 
 def is_cancellable_in_progress(estado: str) -> bool:
     """True si `estado` solo es cancelable con `order_items.cancel_in_progress`
-    (tramo en_preparacion/listo, exclusivo GERENTE/ADMIN)."""
+    (tramo recibido/en_preparacion/listo, exclusivo GERENTE/ADMIN — desde
+    `recibido` ya hubo consumo real de inventario)."""
     return required_cancellation_permission(estado) == "order_items.cancel_in_progress"
 
 

@@ -39,6 +39,36 @@ Concurrencia (02_ARCHITECTURE.md §5.2, 06_MODULE_02_SPEC.md §F.1):
   toma el mismo lock de fila (todo `UPDATE` en Postgres lo hace,
   explícito o no), así que ambas operaciones quedan serializadas por la
   fila de la orden — ver el test de concurrencia dedicado.
+
+Incremento 3 del Módulo 04 (10_MODULE_04_SPEC.md v1.3 §E, consumo real de
+inventario — el incremento más delicado del proyecto, modifica código de
+Módulo 02 ya en producción):
+- `send_to_kitchen` (`nuevo -> recibido`) ahora consume inventario real si
+  `products.tiene_receta = True`: resuelve la receta vigente, fija
+  `order_items.recipe_id` (costo histórico fijo, mismo principio que
+  `precio_unitario`), y por cada `recipe_item` con `es_descontable = True`
+  genera un `inventory_movements` tipo `VENTA_CONSUMO_RECETA`. La
+  concurrencia de ESTA parte no la protege el `UPDATE ... WHERE estado =
+  'nuevo'` de la transición (eso solo serializa dos intentos sobre el
+  MISMO ítem) — dos order_items DISTINTOS que consumen el mismo
+  `ingredient_stocks` (mismo ingrediente + mismo local) sí pueden competir
+  de verdad, por eso cada resolución de `ingredient_stocks` usa
+  `INSERT ... ON CONFLICT DO NOTHING` (crea la fila en 0 si no existe,
+  atómico, mismo idioma que `_assign_numero_diario`) seguido de
+  `SELECT ... FOR UPDATE` sobre esa fila — ver el test de concurrencia
+  dedicado. Stock insuficiente NO bloquea (§O punto 2): el movimiento se
+  genera igual, `stock_actual` puede quedar negativo.
+- `cancel_item`, cuando el ítem ya tiene `recipe_id` (ya consumió), exige
+  `data.inventory_disposition` ("merma" no vuelve al stock, o
+  "devolucion_venta" sí vuelve vía `AJUSTE_POSITIVO`) y genera una fila de
+  reversa por cada movimiento `VENTA_CONSUMO_RECETA` original de ese ítem
+  (`movimiento_reversa_de_id`), bajo el mismo `SELECT ... FOR UPDATE` sobre
+  `ingredient_stocks`.
+- El límite de permiso de cancelación (`order_items.cancel_in_progress`) se
+  amplió para cubrir `recibido` en adelante (antes solo
+  `en_preparacion`/`listo`) — ver `domain/orders/transitions.py`: ahora
+  coincide exactamente con "ya hubo consumo real", no con un tramo de
+  cocina arbitrario.
 """
 
 import uuid
@@ -69,9 +99,12 @@ from gastroerp.application.products.shared import get_product_or_404
 from gastroerp.domain.cancellation_reasons.models import CancellationReason
 from gastroerp.domain.cash.models import Payment
 from gastroerp.domain.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from gastroerp.domain.ingredients.models import IngredientStock
+from gastroerp.domain.inventory_movements.models import InventoryMovement
 from gastroerp.domain.orders.models import Order, OrderDailyCounter, OrderItem, OrderItemModifier
 from gastroerp.domain.orders.transitions import prerequisite_state, required_cancellation_permission
-from gastroerp.domain.products.models import ProductVariant
+from gastroerp.domain.products.models import Product, ProductVariant
+from gastroerp.domain.recipes.models import Recipe, RecipeItem
 from gastroerp.domain.tables.models import Table
 
 
@@ -325,8 +358,9 @@ async def add_item(
     return item
 
 
-_SIMPLE_CANCEL_STATES: tuple[str, ...] = ("nuevo", "recibido")
-_ESCALATED_CANCEL_STATES: tuple[str, ...] = ("en_preparacion", "listo")
+_SIMPLE_CANCEL_STATES: tuple[str, ...] = ("nuevo",)
+_ESCALATED_CANCEL_STATES: tuple[str, ...] = ("recibido", "en_preparacion", "listo")
+_INVENTORY_DISPOSITIONS: tuple[str, ...] = ("merma", "devolucion_venta")
 
 
 async def cancel_item(
@@ -343,23 +377,36 @@ async def cancel_item(
     if reason is None:
         raise NotFoundError("Motivo de cancelación no encontrado")
 
-    # Cancelación escalonada por estado y permiso (§O). A diferencia del
-    # resto de las transiciones de este archivo, ACÁ sí se lee `item.estado`
-    # antes del UPDATE — es la única forma de saber qué permiso exigir. Esto
-    # es seguro porque los estados de order_items solo avanzan hacia
-    # adelante, nunca retroceden: el tramo de permiso requerido para un
-    # estado observado nunca se vuelve MÁS permisivo con el tiempo, solo
-    # igual o más restrictivo (nuevo/recibido -> en_preparacion/listo ->
-    # entregado/cancelado). Por eso un 403 decidido sobre el estado
-    # observado nunca "esconde" una operación que en realidad sería válida.
+    # `recipe_id` solo lo fija send_to_kitchen (§E.1) — si está seteado, el
+    # ítem ya consumió inventario real y la disposición es obligatoria
+    # (§E.3). Se valida ANTES de tocar el estado del ítem, para no dejar la
+    # cancelación a mitad de camino si falta el dato.
+    already_consumed = item.recipe_id is not None
+    if already_consumed and data.inventory_disposition not in _INVENTORY_DISPOSITIONS:
+        raise ValidationError(
+            "Este ítem ya consumió inventario real: debe indicar inventory_disposition "
+            f"({'/'.join(_INVENTORY_DISPOSITIONS)})"
+        )
+
+    # Cancelación escalonada por estado y permiso (§O, límite ampliado en el
+    # Incremento 3 de Módulo 04 — ver `domain/orders/transitions.py`). A
+    # diferencia del resto de las transiciones de este archivo, ACÁ sí se
+    # lee `item.estado` antes del UPDATE — es la única forma de saber qué
+    # permiso exigir. Esto es seguro porque los estados de order_items solo
+    # avanzan hacia adelante, nunca retroceden: el tramo de permiso
+    # requerido para un estado observado nunca se vuelve MÁS permisivo con
+    # el tiempo, solo igual o más restrictivo (nuevo -> recibido/
+    # en_preparacion/listo -> entregado/cancelado). Por eso un 403 decidido
+    # sobre el estado observado nunca "esconde" una operación que en
+    # realidad sería válida.
     #
     # Lo que SÍ debe evitarse (y es la razón de que el UPDATE de abajo esté
     # acotado al mismo tramo que ya se autorizó, no a "cualquier estado
     # cancelable"): que un GARZÓN sin `order_items.cancel_in_progress` gane
     # una carrera contra una transición de cocina y termine cancelando un
-    # ítem que ya pasó a en_preparacion/listo. El WHERE del UPDATE solo
-    # matchea el tramo verificado — si el ítem avanzó de tramo entre la
-    # lectura y el UPDATE, el UPDATE falla con 409 (nunca ejecuta la
+    # ítem que ya pasó a recibido/en_preparacion/listo. El WHERE del UPDATE
+    # solo matchea el tramo verificado — si el ítem avanzó de tramo entre
+    # la lectura y el UPDATE, el UPDATE falla con 409 (nunca ejecuta la
     # cancelación fuera del permiso ya comprobado).
     observed_estado = item.estado
     required_permission = required_cancellation_permission(observed_estado)
@@ -393,6 +440,12 @@ async def cancel_item(
         raise ConflictError("El ítem no está en un estado cancelable con el permiso disponible")
 
     await session.refresh(item)
+
+    if already_consumed:
+        await _reverse_recipe_consumption_for_item(
+            session, actor, item, reason, data.inventory_disposition
+        )
+
     await _recalculate_total(session, order.id)
     await _recalculate_estado_servicio(session, order.id)
 
@@ -412,6 +465,7 @@ async def cancel_item(
             "estado": "cancelado",
             "cancellation_reason_id": str(reason.id),
             "cancelacion_detalle": data.cancelacion_detalle,
+            "inventory_disposition": data.inventory_disposition if already_consumed else None,
         },
         ip=ip,
     )
@@ -638,12 +692,179 @@ async def _recalculate_estado_servicio(session: AsyncSession, order_id: uuid.UUI
         locked_order.estado_servicio = "servida"
 
 
+# --------------------------------------------------------------------------
+# Consumo real de inventario (10_MODULE_04_SPEC.md v1.3 §E.1, Incremento 3
+# de Módulo 04)
+# --------------------------------------------------------------------------
+
+
+async def _resolve_recipe_for_item(session: AsyncSession, item: OrderItem) -> Recipe:
+    """`product_variants.recipe_id` si está seteado (override por variante,
+    la FK real ya garantiza que apunte a una fila existente); si no, la
+    versión vigente del producto (`vigente_hasta IS NULL`). Si el producto
+    tiene `tiene_receta = True` pero no existe ninguna receta vigente, es
+    una inconsistencia de datos real — se bloquea la transición en vez de
+    dejar pasar el ítem a cocina con `recipe_id = NULL` y ningún consumo
+    real (rompería la cadena auditable que exige §A, no es una decisión de
+    negocio nueva: es el mismo criterio de "nunca fallar en silencio" ya
+    aplicado en todo el sistema)."""
+    if item.product_variant_id is not None:
+        variant = await session.get(ProductVariant, item.product_variant_id)
+        if variant is not None and variant.recipe_id is not None:
+            return await session.get(Recipe, variant.recipe_id)
+
+    stmt = select(Recipe).where(Recipe.product_id == item.product_id, Recipe.vigente_hasta.is_(None))
+    recipe = (await session.execute(stmt)).scalar_one_or_none()
+    if recipe is None:
+        raise ValidationError(
+            "El producto tiene receta pero no existe ninguna versión vigente. "
+            "Cree una receta para este producto antes de enviarlo a comanda."
+        )
+    return recipe
+
+
+async def _get_or_create_ingredient_stock_locked(
+    session: AsyncSession, ingredient_id: uuid.UUID, location_id: uuid.UUID
+) -> IngredientStock:
+    """Crea la fila en 0 si todavía no existe para este par (§D: "nadie
+    necesita dar de alta manualmente el stock de cada ingrediente en cada
+    local antes de poder usarlo") y la bloquea. `INSERT ... ON CONFLICT DO
+    NOTHING` (mismo idioma que `_assign_numero_diario`) seguido de `SELECT
+    ... FOR UPDATE` es atómico frente a dos consumos concurrentes del mismo
+    ingrediente en el mismo local intentando crearla a la vez — cualquiera
+    de los dos "gana" el INSERT, el otro no-opea y ambos terminan
+    bloqueando la misma fila ya existente."""
+    upsert_stmt = (
+        pg_insert(IngredientStock)
+        .values(
+            id=uuid.uuid4(),
+            ingredient_id=ingredient_id,
+            location_id=location_id,
+            stock_actual=Decimal("0"),
+            costo_promedio_ponderado=Decimal("0"),
+            stock_minimo=Decimal("0"),
+        )
+        .on_conflict_do_nothing(index_elements=["ingredient_id", "location_id"])
+    )
+    await session.execute(upsert_stmt)
+
+    locked = (
+        await session.execute(
+            select(IngredientStock)
+            .where(
+                IngredientStock.ingredient_id == ingredient_id,
+                IngredientStock.location_id == location_id,
+            )
+            .with_for_update()
+        )
+    ).scalar_one()
+    return locked
+
+
+async def _consume_recipe_for_item(
+    session: AsyncSession, actor: AuthContext, order: Order, item: OrderItem
+) -> None:
+    recipe = await _resolve_recipe_for_item(session, item)
+    item.recipe_id = recipe.id
+
+    recipe_items_stmt = select(RecipeItem).where(RecipeItem.recipe_id == recipe.id)
+    recipe_items = list((await session.execute(recipe_items_stmt)).scalars().all())
+
+    for recipe_item in recipe_items:
+        if not recipe_item.es_descontable:
+            continue
+
+        cantidad = recipe_item.cantidad * item.cantidad * (Decimal("1") + recipe_item.merma_pct)
+
+        stock = await _get_or_create_ingredient_stock_locked(
+            session, recipe_item.ingredient_id, order.location_id
+        )
+        stock_anterior = stock.stock_actual
+        # Stock insuficiente NO bloquea (§O punto 2, ya cerrado) — el
+        # consumo se aplica igual, stock_actual puede quedar negativo.
+        stock_posterior = stock_anterior - cantidad
+        stock.stock_actual = stock_posterior
+
+        session.add(
+            InventoryMovement(
+                id=uuid.uuid4(),
+                ingredient_stock_id=stock.id,
+                tipo="VENTA_CONSUMO_RECETA",
+                order_item_id=item.id,
+                cantidad=cantidad,
+                costo_unitario=stock.costo_promedio_ponderado,
+                stock_anterior=stock_anterior,
+                stock_posterior=stock_posterior,
+                usuario_id=actor.user_id,
+            )
+        )
+    await session.flush()
+
+
+async def _reverse_recipe_consumption_for_item(
+    session: AsyncSession,
+    actor: AuthContext,
+    item: OrderItem,
+    reason: CancellationReason,
+    disposition: str,
+) -> None:
+    """Reversión de inventario al cancelar un ítem que ya consumió
+    (10_MODULE_04_SPEC.md v1.3 §E.3): una fila de reversa por cada
+    `VENTA_CONSUMO_RECETA` original de este ítem. "merma" no toca
+    `stock_actual` (el consumo ya ocurrido se da por perdido, el
+    movimiento queda solo como registro auditable de la decisión —
+    §G); "devolucion_venta" lo devuelve vía `AJUSTE_POSITIVO`."""
+    original_movements_stmt = select(InventoryMovement).where(
+        InventoryMovement.order_item_id == item.id,
+        InventoryMovement.tipo == "VENTA_CONSUMO_RECETA",
+    )
+    original_movements = list((await session.execute(original_movements_stmt)).scalars().all())
+
+    for original in original_movements:
+        stock = (
+            await session.execute(
+                select(IngredientStock)
+                .where(IngredientStock.id == original.ingredient_stock_id)
+                .with_for_update()
+            )
+        ).scalar_one()
+
+        stock_anterior = stock.stock_actual
+        if disposition == "devolucion_venta":
+            stock_posterior = stock_anterior + original.cantidad
+            stock.stock_actual = stock_posterior
+            tipo = "AJUSTE_POSITIVO"
+        else:
+            stock_posterior = stock_anterior
+            tipo = "MERMA"
+
+        session.add(
+            InventoryMovement(
+                id=uuid.uuid4(),
+                ingredient_stock_id=stock.id,
+                tipo=tipo,
+                order_item_id=item.id,
+                cancellation_reason_id=reason.id,
+                movimiento_reversa_de_id=original.id,
+                cantidad=original.cantidad,
+                costo_unitario=original.costo_unitario,
+                stock_anterior=stock_anterior,
+                stock_posterior=stock_posterior,
+                usuario_id=actor.user_id,
+            )
+        )
+    await session.flush()
+
+
 async def send_to_kitchen(
     session: AsyncSession, actor: AuthContext, order_id: uuid.UUID, item_id: uuid.UUID, ip: str | None = None
 ) -> OrderItem:
     """`nuevo -> recibido` ("enviar a comanda"). Sin pre-chequeo de estado:
-    el UPDATE condicional decide, cualquier fallo es 409 (§F.1)."""
+    el UPDATE condicional decide, cualquier fallo es 409 (§F.1). Si el
+    producto tiene receta, consume inventario real en la misma transacción
+    (§E.1) — ver `_consume_recipe_for_item`."""
     order, item = await get_order_item_or_404(session, actor, order_id, item_id)
+    product = await session.get(Product, item.product_id)
 
     expected_from = prerequisite_state("recibido")
     stmt = (
@@ -656,6 +877,11 @@ async def send_to_kitchen(
         raise ConflictError("El ítem no está en un estado que permita enviarlo a comanda")
 
     await session.refresh(item)
+
+    if product is not None and product.tiene_receta:
+        await _consume_recipe_for_item(session, actor, order, item)
+        await session.refresh(item)
+
     await _advance_order_to_en_preparacion_if_needed(session, order.id)
     await _recalculate_estado_servicio(session, order.id)
 

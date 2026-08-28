@@ -86,7 +86,7 @@ def test_prerequisite_state_sin_prerrequisito(target_estado: str) -> None:
     "estado,expected_permission",
     [
         ("nuevo", "order_items.manage"),
-        ("recibido", "order_items.manage"),
+        ("recibido", "order_items.cancel_in_progress"),
         ("en_preparacion", "order_items.cancel_in_progress"),
         ("listo", "order_items.cancel_in_progress"),
         ("entregado", None),
@@ -103,7 +103,7 @@ def test_matriz_de_permiso_cubre_todos_los_estados_del_dominio() -> None:
     evaluated = {estado: required_cancellation_permission(estado) for estado in ORDER_ITEM_STATES}
     assert evaluated == {
         "nuevo": "order_items.manage",
-        "recibido": "order_items.manage",
+        "recibido": "order_items.cancel_in_progress",
         "en_preparacion": "order_items.cancel_in_progress",
         "listo": "order_items.cancel_in_progress",
         "entregado": None,
@@ -115,7 +115,7 @@ def test_matriz_de_permiso_cubre_todos_los_estados_del_dominio() -> None:
     "estado,esperado",
     [
         ("nuevo", True),
-        ("recibido", True),
+        ("recibido", False),
         ("en_preparacion", False),
         ("listo", False),
         ("entregado", False),
@@ -130,7 +130,7 @@ def test_is_cancellable_in_simple_flow(estado: str, esperado: bool) -> None:
     "estado,esperado",
     [
         ("nuevo", False),
-        ("recibido", False),
+        ("recibido", True),
         ("en_preparacion", True),
         ("listo", True),
         ("entregado", False),

@@ -192,6 +192,7 @@ async def make_product(
     sku: str | None = None,
     precio_venta: Decimal = Decimal("1000"),
     requiere_preparacion: bool = False,
+    tiene_receta: bool = False,
 ) -> Product:
     product = Product(
         id=uuid.uuid4(),
@@ -201,7 +202,7 @@ async def make_product(
         nombre=nombre,
         sku=sku or f"SKU-{uuid.uuid4().hex[:8]}",
         precio_venta=precio_venta,
-        tiene_receta=False,
+        tiene_receta=tiene_receta,
         requiere_preparacion=requiere_preparacion,
         activo=True,
         disponible=True,

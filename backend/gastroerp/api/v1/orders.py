@@ -57,6 +57,9 @@ class OrderCreateRequest(BaseModel):
 class OrderItemCancelRequest(BaseModel):
     cancellation_reason_id: uuid.UUID
     cancelacion_detalle: str | None = None
+    # Obligatorio solo si el ítem ya consumió inventario (10_MODULE_04_SPEC.md
+    # v1.3 §E.3) — validado en application/orders/use_cases.py::cancel_item.
+    inventory_disposition: Literal["merma", "devolucion_venta"] | None = None
 
 
 class OrderCancelRequest(BaseModel):
@@ -373,6 +376,7 @@ async def cancel_item(
     data = CancelOrderItemInput(
         cancellation_reason_id=payload.cancellation_reason_id,
         cancelacion_detalle=payload.cancelacion_detalle,
+        inventory_disposition=payload.inventory_disposition,
     )
     item = await use_cases.cancel_item(session, auth, order_id, item_id, data, ip=_client_ip(request))
     detail = await use_cases.get_order_detail(session, auth, order_id)
