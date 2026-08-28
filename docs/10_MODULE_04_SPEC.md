@@ -1,9 +1,8 @@
 # GastroERP — Módulo 04: Recetas / Inventario (Backend)
 
-**Versión:** 1.3 — CORRECCIÓN REAL: `ingredients` pasa a company-scoped,
-nueva tabla `ingredient_stocks` location-scoped (encontrado al construir
-el Incremento 2, antes de que el Incremento 3 lo hiciera irreversible en
-producción).
+**Versión:** 1.4 — FINAL, backend completo (3 incrementos). Corrige
+ambigüedad propia de tipo de movimiento (AJUSTE_POSITIVO, no
+DEVOLUCION_VENTA) y retro-documenta el bloqueo 422 por receta faltante.
 **Depende de:** `AUDITORIA_MODULO_04_RECETAS_INVENTARIO.md` (D1-D4 cerradas),
 `06_MODULE_02_SPEC.md` v1.5, `08_MODULE_03_CAJA_SPEC.md` v1.6.
 **No autoriza desarrollo todavía.**
@@ -79,6 +78,17 @@ coherente con la decisión ya cerrada de permitir stock negativo sin
 bloquear (§O punto 2). Nadie necesita dar de alta manualmente el stock de
 cada ingrediente en cada local antes de poder usarlo.
 
+**Retro-documentado al cerrar el Incremento 3 (decisión de Codex, no
+explícita en versiones anteriores de este spec, aceptada):** si
+`products.tiene_receta = true` pero no existe ninguna versión de receta
+vigente para ese producto, `send_to_kitchen` **rechaza con 422** en vez
+de enviar a comanda sin consumir nada. Es distinto del caso de "stock
+insuficiente" (§O punto 2, sí permite seguir) — acá el problema es una
+configuración incompleta del producto (alguien marcó `tiene_receta=true`
+sin cargar la receta), no una situación operativa del día a día. Bloquear
+fuerza a corregir el dato antes de vender ese producto con receta
+incompleta, en vez de dejarlo vender sin trazabilidad silenciosamente.
+
 ### `recipes`
 `id UUID PK`, `product_id FK`, `version INT`, `vigente_desde`,
 `vigente_hasta NULLABLE`, `rendimiento_porciones INT`. Sin cambios
@@ -149,8 +159,14 @@ Sin cambios respecto a Fase 0.
    permiso se amplía respecto a su alcance original del Módulo 02** (que
    cubría solo `en_preparacion`/`listo`) para incluir también `recibido`.
    El usuario con ese permiso elige explícitamente `MERMA` (no vuelve al
-   stock) o `DEVOLUCION_VENTA`/reversa (`AJUSTE_POSITIVO`, sí vuelve), con
-   motivo obligatorio del catálogo ya existente.
+   stock) o **reversa** — **corregido, ambigüedad propia detectada al
+   cerrar el Incremento 3:** el tipo real grabado es `AJUSTE_POSITIVO`
+   con `movimiento_reversa_de_id` apuntando al consumo original, **no
+   `DEVOLUCION_VENTA`** como decía ambiguamente la v1.3 (ese tipo
+   describe un escenario distinto: un cliente devolviendo algo ya
+   entregado, que nunca aplica en este flujo — el ítem que se cancela acá
+   nunca llegó a manos del cliente). Motivo obligatorio del catálogo ya
+   existente en ambos casos.
 4. **Costeo:** promedio ponderado (CPP), decisión ya cerrada desde Fase
    0, no se reabre.
 5. **Movimientos insert-only, nunca UPDATE/DELETE físico** — principio ya
