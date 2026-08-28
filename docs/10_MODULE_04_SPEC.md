@@ -1,8 +1,7 @@
 # GastroERP — Módulo 04: Recetas / Inventario (Backend)
 
-**Versión:** 1.4 — FINAL, backend completo (3 incrementos). Corrige
-ambigüedad propia de tipo de movimiento (AJUSTE_POSITIVO, no
-DEVOLUCION_VENTA) y retro-documenta el bloqueo 422 por receta faltante.
+**Versión:** 1.5 — agrega Incremento 4 (3 gaps de API acotados: stock por
+local, movimientos, override de receta por variante).
 **Depende de:** `AUDITORIA_MODULO_04_RECETAS_INVENTARIO.md` (D1-D4 cerradas),
 `06_MODULE_02_SPEC.md` v1.5, `08_MODULE_03_CAJA_SPEC.md` v1.6.
 **No autoriza desarrollo todavía.**
@@ -249,17 +248,36 @@ pierde), mismo patrón de test que ya expuso bugs reales en Módulos 02/03.
 
 ## K. Incrementos propuestos para Codex (referencial)
 
-1. `units_of_measure` + `ingredients` (CRUD, location-scoped).
+1. `units_of_measure` + `ingredients` (CRUD, location-scoped). ✅ Cerrado.
 2. `recipes` + `recipe_items` (CRUD, versionado) + FKs reales agregadas a
-   las 3 columnas ya existentes.
+   las 3 columnas ya existentes. ✅ Cerrado.
 3. Modificación de `send_to_kitchen` (consumo real, permite stock
    negativo sin bloquear) + reversión en cancelación (D2) + ampliación de
    `order_items.cancel_in_progress` para cubrir `recibido` en adelante
    (modificación puntual al RBAC ya existente del Módulo 02, con su
    propio test de regresión de permisos) — el incremento más delicado,
-   toca código de Módulo 02 ya en producción.
-4. Conteo físico + ajustes manuales (categoría B, si decides incluirlo).
-5. Frontend — documento aparte, mismo patrón `0X`→`0X+1`.
+   toca código de Módulo 02 ya en producción. ✅ Cerrado.
+4. **Nuevo — cierre de 3 gaps de API encontrados al auditar el frontend,
+   estrictamente acotado, sin ampliar alcance:**
+   - `GET /api/v1/ingredients/{id}/stocks`: lista paginada de
+     `ingredient_stocks` de ese ingrediente (filtro opcional
+     `location_id`), permiso `inventory.view` — primer caso de uso real
+     de ese permiso, sembrado desde el Incremento 1 sin ningún endpoint
+     hasta ahora.
+   - `GET /api/v1/inventory-movements`: lista paginada (filtros
+     `ingredient_id`, `location_id`, `tipo`, rango de fecha), permiso
+     `inventory.view`. Solo lectura — sin ningún endpoint de escritura
+     manual de movimientos (categoría B, sigue fuera de alcance).
+   - `PATCH` de `recipe_id` en variante: extender el endpoint de edición
+     de variante ya existente (`PATCH /products/{id}/variants/{variant_id}`,
+     Módulo 01) para aceptar `recipe_id` opcional en el body — permiso
+     `products.manage`, sin permiso nuevo. **Validación nueva, necesaria
+     para que la regla tenga sentido:** el `recipe_id` enviado debe
+     pertenecer a una receta cuyo `product_id` coincida con el producto
+     de esa variante — no se puede asignar la receta de un producto
+     distinto.
+5. Frontend — se especifica después de confirmar que estos 3 huecos
+   quedaron cerrados.
 
 ---
 
