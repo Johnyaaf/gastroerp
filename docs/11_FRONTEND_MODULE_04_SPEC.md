@@ -157,14 +157,15 @@ módulo:
 
 ---
 
-## I. Decisión de navegación — la única real, para tu confirmación
+## I. Decisión de navegación — CERRADA
 
-¿"Recetas" es una pantalla propia del panel administrativo (junto a
-Ingredientes/Unidades), o vive exclusivamente dentro del tab de cada
-producto (sin listado global)? Recomiendo **pantalla propia** además del
-tab — permite ver todas las recetas de la empresa de un vistazo (útil
-para auditar cuáles productos no tienen receta cargada todavía), mientras
-el tab del producto sigue siendo el atajo contextual del día a día.
+**Confirmado: ambas.** "Recetas" es una pantalla propia del panel
+administrativo (junto a Ingredientes/Unidades) **y además** el tab
+contextual dentro de cada producto sigue existiendo como atajo del día a
+día — no son excluyentes, la pantalla propia permite auditar de un
+vistazo qué productos no tienen receta cargada; el tab es la vía rápida
+para el caso más común (editar la receta del producto que ya se está
+mirando).
 
 ---
 
@@ -211,5 +212,5 @@ de variante nunca ofrece una receta de otro producto.
 
 ---
 
-**CODE-READY: SÍ**, salvo tu confirmación de la única decisión de
-navegación (§I). Con eso, autorizo el prompt del primer bloque a Codex.
+**CODE-READY: SÍ.** Sin decisiones de negocio pendientes, sin gaps de API
+sin verificar. Autorizado para el primer bloque de Codex.
