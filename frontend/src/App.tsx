@@ -22,6 +22,9 @@ import { MesasPage } from '@/pages/MesasPage'
 import { ProductosPage } from '@/pages/ProductosPage'
 import { ProductoFormPage } from '@/pages/ProductoFormPage'
 import { ModificadoresPage } from '@/pages/ModificadoresPage'
+import { UnidadesDeMedidaPage } from '@/pages/UnidadesDeMedidaPage'
+import { IngredientesPage } from '@/pages/IngredientesPage'
+import { RecetasPage } from '@/pages/RecetasPage'
 import { PosLayout } from '@/pages/pos/PosLayout'
 import { MesasPosPage } from '@/pages/pos/MesasPosPage'
 import { OrdenPosPage } from '@/pages/pos/OrdenPosPage'
@@ -183,6 +186,30 @@ export default function App() {
               element={
                 <PermissionRoute permission="modifier_groups.view">
                   <ModificadoresPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="unidades-de-medida"
+              element={
+                <PermissionRoute permission="units_of_measure.view">
+                  <UnidadesDeMedidaPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="ingredientes"
+              element={
+                <PermissionRoute permission="ingredients.view">
+                  <IngredientesPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="recetas"
+              element={
+                <PermissionRoute permission="recipes.view">
+                  <RecetasPage />
                 </PermissionRoute>
               }
             />

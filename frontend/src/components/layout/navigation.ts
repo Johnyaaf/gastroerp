@@ -1,6 +1,7 @@
 import {
   Ban,
   Banknote,
+  BookOpen,
   Building2,
   ChefHat,
   CreditCard,
@@ -10,11 +11,13 @@ import {
   MapPin,
   Package,
   Puzzle,
+  Ruler,
   ShieldCheck,
   Store,
   Tags,
   Users,
   Wallet,
+  Wheat,
   type LucideIcon,
 } from 'lucide-react'
 
@@ -65,6 +68,12 @@ export const NAV_ITEMS: NavItem[] = [
   { label: 'POS', to: '/pos', icon: Store, permission: ['orders.create', 'orders.view'] },
   { label: 'Productos', to: '/productos', icon: Package, permission: 'products.view' },
   { label: 'Modificadores', to: '/modificadores', icon: Puzzle, permission: 'modifier_groups.view' },
+  // 10_MODULE_04_SPEC.md / 11_FRONTEND_MODULE_04_SPEC.md, Bloque 1: Recetas
+  // es pantalla propia además de tab de producto (§I, Bloque 2, no
+  // implementado todavía) — no son excluyentes.
+  { label: 'Recetas', to: '/recetas', icon: BookOpen, permission: 'recipes.view' },
+  { label: 'Ingredientes', to: '/ingredientes', icon: Wheat, permission: 'ingredients.view' },
+  { label: 'Unidades de medida', to: '/unidades-de-medida', icon: Ruler, permission: 'units_of_measure.view' },
   { label: 'Categorías', to: '/categorias', icon: Tags, permission: 'categories.view' },
   { label: 'Estaciones de cocina', to: '/estaciones', icon: ChefHat, permission: 'kitchen_stations.view' },
   { label: 'Medios de pago', to: '/medios-de-pago', icon: Wallet, permission: 'payment_methods.view' },

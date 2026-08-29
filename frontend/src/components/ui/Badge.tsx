@@ -132,3 +132,10 @@ export function CashSessionStatusBadge({ estado }: { estado: string }) {
   if (!label) return <Badge tone="neutral">{estado}</Badge>
   return <Badge tone={CASH_SESSION_STATE_TONES[estado] ?? 'neutral'}>{label}</Badge>
 }
+
+// recipes: vigente (verde) vs. histórica (gris, de solo lectura — nunca se
+// edita una versión cerrada) — 10_MODULE_04_SPEC.md §F, 11_FRONTEND_MODULE_04_SPEC.md
+// §F, Bloque 1.
+export function RecipeStatusBadge({ vigente }: { vigente: boolean }) {
+  return <Badge tone={vigente ? 'success' : 'neutral'}>{vigente ? 'Vigente' : 'Histórica'}</Badge>
+}

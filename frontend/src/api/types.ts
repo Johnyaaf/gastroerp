@@ -216,6 +216,48 @@ export interface ProductVariantResponse {
   activo: boolean;
 }
 
+export interface UnitOfMeasureResponse {
+  id: string;
+  company_id: string;
+  nombre: string;
+  activo: boolean;
+}
+
+/** Company-scoped desde 10_MODULE_04_SPEC.md v1.3 (corrección post-
+ * Incremento 2 del backend) — sin `location_id`, sin campos de stock
+ * (esos viven en `ingredient_stocks`, fuera de alcance de este bloque). */
+export interface IngredientResponse {
+  id: string;
+  company_id: string;
+  nombre: string;
+  unit_of_measure_id: string;
+  activo: boolean;
+}
+
+export interface RecipeItemResponse {
+  id: string;
+  ingredient_id: string;
+  cantidad: string;
+  unit_of_measure_id: string;
+  merma_pct: string;
+  es_opcional: boolean;
+  es_descontable: boolean;
+}
+
+/** `vigente_hasta === null` = versión vigente; no nulo = versión histórica,
+ * de solo lectura (10_MODULE_04_SPEC.md §E). `items` siempre viene anidado,
+ * tanto en el listado como en la respuesta de crear/editar (verificado
+ * contra el OpenAPI real). */
+export interface RecipeResponse {
+  id: string;
+  product_id: string;
+  version: number;
+  vigente_desde: string;
+  vigente_hasta: string | null;
+  rendimiento_porciones: number;
+  items: RecipeItemResponse[];
+}
+
 export interface ProductModifierResponse {
   id: string;
   product_id: string;

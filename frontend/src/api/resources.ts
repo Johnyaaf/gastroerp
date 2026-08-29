@@ -18,6 +18,7 @@ import type {
   CashSessionResponse,
   CategoryResponse,
   CompanyResponse,
+  IngredientResponse,
   KitchenStationResponse,
   LocationResponse,
   ModifierGroupResponse,
@@ -32,8 +33,10 @@ import type {
   ProductModifierResponse,
   ProductResponse,
   ProductVariantResponse,
+  RecipeResponse,
   RoleResponse,
   TableResponse,
+  UnitOfMeasureResponse,
   UserResponse,
 } from './types'
 import type { OrderServiceState } from '@/lib/orderStates'
@@ -558,6 +561,111 @@ export const closeCashSession = (
  */
 export const listCancellationReasons = (): Promise<CancellationReasonResponse[]> =>
   apiRequest('/cancellation-reasons')
+
+// --------------------------------------------------------------------------
+// Recetas / Inventario (Módulo 04 — 10_MODULE_04_SPEC.md v1.6, contratos
+// verificados contra el OpenAPI real antes de wirear, Bloque 1 del frontend)
+// --------------------------------------------------------------------------
+
+export const listUnitsOfMeasure = (params?: ListParams): Promise<Page<UnitOfMeasureResponse>> =>
+  apiRequest(withQuery('/units-of-measure', params))
+
+export interface CreateUnitOfMeasurePayload {
+  nombre: string
+}
+
+export interface UpdateUnitOfMeasurePayload {
+  nombre?: string
+}
+
+export const createUnitOfMeasure = (
+  payload: CreateUnitOfMeasurePayload,
+): Promise<UnitOfMeasureResponse> => apiRequest('/units-of-measure', { method: 'POST', body: payload })
+
+export const updateUnitOfMeasure = (
+  id: string,
+  payload: UpdateUnitOfMeasurePayload,
+): Promise<UnitOfMeasureResponse> =>
+  apiRequest(`/units-of-measure/${id}`, { method: 'PATCH', body: payload })
+
+/** Sin GET de detalle individual (verificado contra el OpenAPI real: solo
+ * existen GET de listado y PATCH) — no hace falta, el drawer de edición
+ * reutiliza la fila ya cargada en la tabla, mismo patrón que el resto de
+ * los catálogos simples del Módulo 01. */
+export const deactivateUnitOfMeasure = (id: string): Promise<UnitOfMeasureResponse> =>
+  apiRequest(`/units-of-measure/${id}/deactivate`, { method: 'POST' })
+
+export const activateUnitOfMeasure = (id: string): Promise<UnitOfMeasureResponse> =>
+  apiRequest(`/units-of-measure/${id}/activate`, { method: 'POST' })
+
+/** Company-scoped (10_MODULE_04_SPEC.md v1.3, corrección post-Incremento 2
+ * del backend) — sin filtro `location_id`, no aplica. */
+export const listIngredients = (params?: ListParams): Promise<Page<IngredientResponse>> =>
+  apiRequest(withQuery('/ingredients', params))
+
+export interface CreateIngredientPayload {
+  nombre: string
+  unit_of_measure_id: string
+}
+
+export interface UpdateIngredientPayload {
+  nombre?: string
+  unit_of_measure_id?: string
+}
+
+export const createIngredient = (payload: CreateIngredientPayload): Promise<IngredientResponse> =>
+  apiRequest('/ingredients', { method: 'POST', body: payload })
+
+export const updateIngredient = (
+  id: string,
+  payload: UpdateIngredientPayload,
+): Promise<IngredientResponse> => apiRequest(`/ingredients/${id}`, { method: 'PATCH', body: payload })
+
+export const deactivateIngredient = (id: string): Promise<IngredientResponse> =>
+  apiRequest(`/ingredients/${id}/deactivate`, { method: 'POST' })
+
+export const activateIngredient = (id: string): Promise<IngredientResponse> =>
+  apiRequest(`/ingredients/${id}/activate`, { method: 'POST' })
+
+export interface ListRecipesParams extends ListParams {
+  product_id?: string
+  /** Default del backend: false (solo vigentes). */
+  incluir_historial?: boolean
+}
+
+export const listRecipes = (params?: ListRecipesParams): Promise<Page<RecipeResponse>> =>
+  apiRequest(withQuery('/recipes', params))
+
+export interface RecipeItemPayload {
+  ingredient_id: string
+  cantidad: string
+  unit_of_measure_id: string
+  merma_pct?: string
+  es_opcional?: boolean
+  es_descontable?: boolean
+}
+
+export interface CreateRecipePayload {
+  product_id: string
+  rendimiento_porciones: number
+  items: RecipeItemPayload[]
+}
+
+/** Sin `product_id`: PATCH /recipes/{id} nunca edita in-place, cierra la
+ * versión vigente (`vigente_hasta = ahora`) y crea una versión nueva con
+ * estos datos para el MISMO producto (10_MODULE_04_SPEC.md §E) — por eso
+ * la forma del payload es idéntica a crear, salvo el producto (implícito
+ * en `id`, no se reenvía). */
+export interface UpdateRecipePayload {
+  rendimiento_porciones: number
+  items: RecipeItemPayload[]
+}
+
+export const createRecipe = (payload: CreateRecipePayload): Promise<RecipeResponse> =>
+  apiRequest('/recipes', { method: 'POST', body: payload })
+
+export const updateRecipe = (id: string, payload: UpdateRecipePayload): Promise<RecipeResponse> =>
+  apiRequest(`/recipes/${id}`, { method: 'PATCH', body: payload })
 
 // --------------------------------------------------------------------------
 // Órdenes (Módulo 02 — 06_MODULE_02_SPEC.md §H, contratos verificados)
