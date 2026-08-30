@@ -120,6 +120,7 @@ const VARIANT_CHICA: ProductVariantResponse = {
   precio_venta_override: null,
   sku: null,
   kitchen_station_id: null,
+  recipe_id: null,
   activo: true,
 }
 
@@ -130,6 +131,7 @@ const VARIANT_GRANDE: ProductVariantResponse = {
   precio_venta_override: '2000.00',
   sku: null,
   kitchen_station_id: null,
+  recipe_id: null,
   activo: true,
 }
 

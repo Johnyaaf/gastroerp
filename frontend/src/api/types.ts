@@ -206,6 +206,9 @@ export interface ModifierResponse {
   activo: boolean;
 }
 
+/** `recipe_id` (10_MODULE_04_SPEC.md v1.5 §K.4, Incremento 4 del backend —
+ * verificado end-to-end real): override opcional de receta por variante.
+ * `null` = hereda la receta vigente del producto. */
 export interface ProductVariantResponse {
   id: string;
   product_id: string;
@@ -213,6 +216,7 @@ export interface ProductVariantResponse {
   precio_venta_override: string | null;
   sku: string | null;
   kitchen_station_id: string | null;
+  recipe_id: string | null;
   activo: boolean;
 }
 

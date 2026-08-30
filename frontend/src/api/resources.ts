@@ -235,11 +235,17 @@ export interface CreateProductVariantPayload {
   kitchen_station_id?: string | null
 }
 
+/** `recipe_id` (10_MODULE_04_SPEC.md v1.5 §K.4, verificado contra el OpenAPI
+ * real y end-to-end antes de wirear, Bloque 2 del frontend): override
+ * opcional de receta por variante — 422 si la receta no pertenece al
+ * producto de esta variante (validado por el backend; el frontend además
+ * nunca ofrece esa opción en el selector, ver `ProductoVariantesTab`). */
 export interface UpdateProductVariantPayload {
   nombre?: string
   precio_venta_override?: string | null
   sku?: string | null
   kitchen_station_id?: string | null
+  recipe_id?: string | null
 }
 
 export const createProductVariant = (

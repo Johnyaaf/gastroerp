@@ -8,6 +8,7 @@ import {
   deleteProductVariant,
   listKitchenStations,
   listProductVariants,
+  listRecipes,
   updateProductVariant,
 } from '@/api/resources'
 import type { ProductVariantResponse } from '@/api/types'
@@ -27,9 +28,16 @@ interface FormState {
   precio_venta_override: string
   sku: string
   kitchen_station_id: string
+  recipe_id: string
 }
 
-const EMPTY_FORM: FormState = { nombre: '', precio_venta_override: '', sku: '', kitchen_station_id: '' }
+const EMPTY_FORM: FormState = {
+  nombre: '',
+  precio_venta_override: '',
+  sku: '',
+  kitchen_station_id: '',
+  recipe_id: '',
+}
 
 function toFormState(variant: ProductVariantResponse): FormState {
   return {
@@ -37,6 +45,7 @@ function toFormState(variant: ProductVariantResponse): FormState {
     precio_venta_override: variant.precio_venta_override ?? '',
     sku: variant.sku ?? '',
     kitchen_station_id: variant.kitchen_station_id ?? '',
+    recipe_id: variant.recipe_id ?? '',
   }
 }
 
@@ -57,6 +66,24 @@ export function ProductoVariantesTab({ productId }: { productId: string }) {
   const stationsResource = useApiResource(() => listKitchenStations({ limit: 200 }), true)
   const stations = useMemo(() => stationsResource.data?.items ?? [], [stationsResource.data])
   const stationNameById = useMemo(() => new Map(stations.map((s) => [s.id, s.nombre])), [stations])
+
+  // 10_MODULE_04_SPEC.md v1.5 §K.4 / 11_FRONTEND_MODULE_04_SPEC.md §E.4:
+  // override opcional de receta por variante. Trae TODAS las versiones
+  // (incluir_historial=true) de ESTE producto únicamente — el backend
+  // permite pinear una variante a una versión específica, no solo a la
+  // vigente (§E.1: "product_variants.recipe_id si está seteado" apunta a
+  // esa versión exacta, no se resuelve dinámicamente como la del producto).
+  // `error === 'forbidden'` (sin recipes.view) oculta el campo por completo
+  // en vez de romper la pantalla — mismo criterio ya usado en toda la app.
+  const recipesResource = useApiResource(
+    () => listRecipes({ product_id: productId, incluir_historial: true, limit: 200 }),
+    true,
+    [productId],
+  )
+  const recipes = useMemo(() => recipesResource.data?.items ?? [], [recipesResource.data])
+  const recipeLabel = (r: { version: number; vigente_hasta: string | null }) =>
+    `v${r.version}${r.vigente_hasta === null ? ' (vigente)' : ' (histórica)'}`
+  const recipeLabelById = useMemo(() => new Map(recipes.map((r) => [r.id, recipeLabel(r)])), [recipes])
 
   const { items, total, page, pageSize, loading, error, onPageChange, reload } = usePaginatedResource(
     (params) => listProductVariants(productId, params),
@@ -102,17 +129,25 @@ export function ProductoVariantesTab({ productId }: { productId: string }) {
 
     setSaving(true)
     try {
-      const payload = {
-        nombre: form.nombre.trim(),
-        precio_venta_override: form.precio_venta_override.trim() || null,
-        sku: form.sku.trim() || null,
-        kitchen_station_id: form.kitchen_station_id || null,
-      }
       if (drawerState?.mode === 'edit') {
-        await updateProductVariant(productId, drawerState.variant.id, payload)
+        // `recipe_id` solo existe en PATCH (verificado contra el OpenAPI
+        // real) — una variante recién creada no tiene todavía dónde
+        // pinear un override, se asigna después editándola.
+        await updateProductVariant(productId, drawerState.variant.id, {
+          nombre: form.nombre.trim(),
+          precio_venta_override: form.precio_venta_override.trim() || null,
+          sku: form.sku.trim() || null,
+          kitchen_station_id: form.kitchen_station_id || null,
+          recipe_id: form.recipe_id || null,
+        })
         toast.success('Variante actualizada correctamente.')
       } else {
-        await createProductVariant(productId, payload)
+        await createProductVariant(productId, {
+          nombre: form.nombre.trim(),
+          precio_venta_override: form.precio_venta_override.trim() || null,
+          sku: form.sku.trim() || null,
+          kitchen_station_id: form.kitchen_station_id || null,
+        })
         toast.success('Variante creada correctamente.')
       }
       setDrawerState(null)
@@ -158,6 +193,11 @@ export function ProductoVariantesTab({ productId }: { productId: string }) {
       key: 'estacion',
       header: 'Estación override',
       render: (row) => (row.kitchen_station_id ? (stationNameById.get(row.kitchen_station_id) ?? '—') : '—'),
+    },
+    {
+      key: 'receta',
+      header: 'Receta override',
+      render: (row) => (row.recipe_id ? (recipeLabelById.get(row.recipe_id) ?? '—') : 'Hereda del producto'),
     },
   ]
 
@@ -275,6 +315,24 @@ export function ProductoVariantesTab({ productId }: { productId: string }) {
               ...stations.map((s) => ({ value: s.id, label: s.nombre })),
             ]}
           />
+          {drawerState?.mode === 'edit' && recipesResource.error === null && (
+            <div className="flex flex-col gap-1">
+              <Select
+                label="Receta override"
+                value={form.recipe_id}
+                onChange={(event) => setForm({ ...form, recipe_id: event.target.value })}
+                disabled={saving}
+                options={[
+                  { value: '', label: 'Hereda la receta vigente del producto' },
+                  ...recipes.map((r) => ({ value: r.id, label: recipeLabel(r) })),
+                ]}
+              />
+              <p className="text-sm text-gray-500">
+                Opcional — si se deja vacío, hereda la receta vigente del producto. Solo se listan recetas de
+                este producto.
+              </p>
+            </div>
+          )}
           {drawerError && (
             <p role="alert" className="text-sm text-red-600">
               {drawerError}

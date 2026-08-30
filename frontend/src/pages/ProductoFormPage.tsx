@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button'
 import { ProductoGeneralTab } from './producto/ProductoGeneralTab'
 import { ProductoVariantesTab } from './producto/ProductoVariantesTab'
 import { ProductoModificadoresTab } from './producto/ProductoModificadoresTab'
+import { ProductoRecetaTab } from './producto/ProductoRecetaTab'
 
 type TabKey = 'general' | 'variantes' | 'modificadores' | 'receta'
 
@@ -28,6 +29,12 @@ const TABS: { key: TabKey; label: string }[] = [
  * vez — sin wizard de pasos, un producto simple se crea sin pantallas
  * intermedias (§2.8). Cada tab carga sus propios datos solo al abrirse
  * (lazy, §10): no se monta ninguna hasta que el usuario la selecciona.
+ *
+ * Tab "Receta" (11_FRONTEND_MODULE_04_SPEC.md §E.3, Bloque 2 del frontend
+ * de Módulo 04): activada — antes quedaba siempre deshabilitada con el
+ * tooltip "Disponible cuando se implemente el Módulo de Recetas". Ahora
+ * sigue exactamente la misma regla de habilitación que Variantes/
+ * Modificadores (solo necesita `product`, sin condición especial propia).
  */
 export function ProductoFormPage() {
   const { productId } = useParams<{ productId: string }>()
@@ -73,17 +80,12 @@ export function ProductoFormPage() {
         <nav className="-mb-px flex gap-4" aria-label="Tabs">
           {TABS.map((tab) => {
             const disabled = !product && tab.key !== 'general'
-            const isReceta = tab.key === 'receta'
-            const title = isReceta
-              ? 'Disponible cuando se implemente el Módulo de Recetas'
-              : disabled
-                ? 'Guarda el producto primero'
-                : undefined
+            const title = disabled ? 'Guarda el producto primero' : undefined
             return (
               <button
                 key={tab.key}
                 type="button"
-                disabled={disabled || isReceta}
+                disabled={disabled}
                 title={title}
                 onClick={() => setActiveTab(tab.key)}
                 className={`border-b-2 px-1 py-3 text-sm font-medium transition-colors disabled:cursor-not-allowed disabled:text-gray-300 ${
@@ -108,10 +110,8 @@ export function ProductoFormPage() {
       )}
       {activeTab === 'variantes' && product && <ProductoVariantesTab productId={product.id} />}
       {activeTab === 'modificadores' && product && <ProductoModificadoresTab productId={product.id} />}
-      {activeTab === 'receta' && (
-        <p className="py-8 text-center text-sm text-gray-500">
-          Disponible cuando se implemente el Módulo de Recetas.
-        </p>
+      {activeTab === 'receta' && product && (
+        <ProductoRecetaTab product={product} onProductUpdated={() => productResource.reload()} />
       )}
     </div>
   )

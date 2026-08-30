@@ -162,6 +162,20 @@ describe('ProductoFormPage', () => {
     expect(screen.getByRole('button', { name: 'Marcar no disponible' })).toBeInTheDocument()
   })
 
+  it('editar: la tab "Receta" ya no queda deshabilitada a propósito (11_FRONTEND_MODULE_04_SPEC.md §E.3, Bloque 2)', async () => {
+    mockUseAuth.mockReturnValue({ hasPermission: () => true })
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      baseHandlers({ products: [PRODUCTO_COCA] }) as unknown as typeof fetch,
+    )
+
+    renderAt('/productos/p-1')
+
+    await waitFor(() => expect(screen.getByLabelText('Nombre')).toHaveValue('Coca-Cola'))
+    const recetaTab = screen.getByRole('button', { name: 'Receta' })
+    expect(recetaTab).not.toBeDisabled()
+    expect(recetaTab).not.toHaveAttribute('title', 'Disponible cuando se implemente el Módulo de Recetas')
+  })
+
   it('sin products.manage: el formulario queda deshabilitado y sin botón Guardar', async () => {
     mockUseAuth.mockReturnValue({ hasPermission: (code: string) => code === 'products.view' })
     vi.spyOn(globalThis, 'fetch').mockImplementation(
