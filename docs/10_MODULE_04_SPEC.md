@@ -176,6 +176,20 @@ Sin cambios respecto a Fase 0.
    toda escritura de `stock_actual` — mismo patrón ya corregido para
    `orders.total`/`cash_registers` tras encontrar bugs reales de
    condición de carrera en esos módulos.
+7. **Merma automática en cascada de anulación completa (gap real
+   encontrado al cerrar el frontend, decisión cerrada — corrige
+   `cancel_order` del Módulo 02):** `cancel_order` cascada-cancela los
+   `order_items` no terminales con un `UPDATE` directo, sin pasar por la
+   reversión de receta del Incremento 3 — si esos ítems ya consumieron
+   inventario, el saldo quedaba descontado sin ningún movimiento que lo
+   explicara, violando el principio rector de este módulo. **Corregido:**
+   todo ítem cascada-cancelado por `cancel_order` que tenga `recipe_id`
+   no nulo (ya consumió receta) genera automáticamente un movimiento
+   `MERMA`, con motivo heredado del `cancellation_reason_id` de la orden
+   — sin preguntarle a nadie ítem por ítem, porque en una anulación
+   completa no hay quien decida "merma vs. devolución" uno por uno. Es
+   la asunción más conservadora posible (nunca asume que el insumo se
+   recuperó sin que alguien lo confirme explícitamente).
 
 ---
 
@@ -277,8 +291,17 @@ pierde), mismo patrón de test que ya expuso bugs reales en Módulos 02/03.
      pertenecer a una receta cuyo `product_id` coincida con el producto
      de esa variante — no se puede asignar la receta de un producto
      distinto.
-5. Frontend — se especifica después de confirmar que estos 3 huecos
-   quedaron cerrados.
+5. Frontend — Bloques 1-3, cerrados. ✅ Cerrado.
+6. **Nuevo — 2 correcciones finales encontradas al construir el frontend
+   completo (§E.7 arriba + gap de contrato), última pasada antes de
+   cerrar el módulo del todo:**
+   - `cancel_order`: merma automática en cascada para ítems ya con
+     `recipe_id` (§E.7, corrección de regla de negocio).
+   - `InventoryMovementResponse` agrega `ingredient_id` y `location_id`
+     propios (derivados de `ingredient_stock_id`, ya resuelto
+     internamente) — hoy el frontend no puede mostrar nombres sin un
+     filtro activo porque la respuesta no los expone directo. Aditivo
+     puro, no rompe el contrato existente.
 
 ---
 
