@@ -1,16 +1,20 @@
 """
 Caso de uso de solo lectura de inventory_movements (10_MODULE_04_SPEC.md
-v1.5 §K.4, Incremento 4). Sin escritura manual: los únicos escritores son
-`send_to_kitchen`/`cancel_item` (`application/orders/use_cases.py`,
-Incremento 3) — categoría B (ajustes manuales, conteo físico) sigue fuera
-de alcance.
+v1.7 §K.4, §K.6, Incrementos 4 y 5). Sin escritura manual: los únicos
+escritores son `send_to_kitchen`/`cancel_item`/`cancel_order`
+(`application/orders/use_cases.py`, Incrementos 3 y 5) — categoría B
+(ajustes manuales, conteo físico) sigue fuera de alcance.
 
-`InventoryMovement` no tiene `company_id`/`location_id` propios — se
-derivan vía `ingredient_stock_id -> ingredient_stocks.location_id` y
+`InventoryMovement` no tiene `company_id`/`location_id`/`ingredient_id`
+propios en el modelo — se derivan vía `ingredient_stock_id ->
+ingredient_stocks.{ingredient_id,location_id}` y
 `ingredient_stocks.ingredient_id -> ingredients.company_id` (mismo motivo
 por el que `inventory_movements.ingredient_stock_id` apunta a
 `ingredient_stocks` y no a `ingredients` directamente, §D: de ahí se
-deriva el local real sin ambigüedad).
+deriva el local real sin ambigüedad). El `JOIN` para filtrar ya resolvía
+esto internamente — el Incremento 5 solo agrega `ingredient_id`/
+`location_id` al `SELECT` para que la capa API los pueda exponer en
+`InventoryMovementResponse` sin una segunda consulta por fila.
 """
 
 import uuid
@@ -35,7 +39,7 @@ async def list_inventory_movements(
     fecha_hasta: date | None = None,
     limit: int,
     offset: int,
-) -> tuple[list[InventoryMovement], int]:
+) -> tuple[list[tuple[InventoryMovement, uuid.UUID, uuid.UUID]], int]:
     filters = [Ingredient.company_id == actor.company_id]
     if not actor.is_admin:
         filters.append(IngredientStock.location_id.in_(actor.location_ids))
@@ -60,7 +64,7 @@ async def list_inventory_movements(
         )
     ).scalar_one()
     stmt = (
-        select(InventoryMovement)
+        select(InventoryMovement, IngredientStock.ingredient_id, IngredientStock.location_id)
         .join(IngredientStock)
         .join(Ingredient)
         .where(*filters)
@@ -68,4 +72,5 @@ async def list_inventory_movements(
         .limit(limit)
         .offset(offset)
     )
-    return list((await session.execute(stmt)).scalars().all()), total
+    rows = (await session.execute(stmt)).all()
+    return [(movement, ingredient_id, location_id) for movement, ingredient_id, location_id in rows], total

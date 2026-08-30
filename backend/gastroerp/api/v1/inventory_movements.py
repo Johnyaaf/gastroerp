@@ -23,6 +23,13 @@ router = APIRouter(prefix="/inventory-movements", tags=["inventory-movements"])
 class InventoryMovementResponse(BaseModel):
     id: uuid.UUID
     ingredient_stock_id: uuid.UUID
+    # Aditivo puro (10_MODULE_04_SPEC.md v1.7 §K.6, Incremento 5): derivados
+    # de `ingredient_stock_id` en el caso de uso, no columnas propias del
+    # modelo — sin ellos, el frontend no podía resolver "Ingrediente"/"Local"
+    # en el listado sin un filtro activo (gap de contrato reportado en el
+    # Bloque 3 de frontend).
+    ingredient_id: uuid.UUID
+    location_id: uuid.UUID
     tipo: str
     order_item_id: uuid.UUID | None
     purchase_receipt_item_id: uuid.UUID | None
@@ -38,10 +45,14 @@ class InventoryMovementResponse(BaseModel):
     created_at: datetime
 
     @classmethod
-    def from_model(cls, movement: InventoryMovement) -> "InventoryMovementResponse":
+    def from_model(
+        cls, movement: InventoryMovement, *, ingredient_id: uuid.UUID, location_id: uuid.UUID
+    ) -> "InventoryMovementResponse":
         return cls(
             id=movement.id,
             ingredient_stock_id=movement.ingredient_stock_id,
+            ingredient_id=ingredient_id,
+            location_id=location_id,
             tipo=movement.tipo,
             order_item_id=movement.order_item_id,
             purchase_receipt_item_id=movement.purchase_receipt_item_id,
@@ -80,4 +91,10 @@ async def list_inventory_movements(
         limit=pagination.limit,
         offset=pagination.offset,
     )
-    return Page(items=[InventoryMovementResponse.from_model(m) for m in movements], total=total)
+    return Page(
+        items=[
+            InventoryMovementResponse.from_model(m, ingredient_id=iid, location_id=lid)
+            for m, iid, lid in movements
+        ],
+        total=total,
+    )

@@ -10,8 +10,10 @@ from decimal import Decimal
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from gastroerp.domain.ingredients.models import IngredientStock
 from tests.conftest import (
     auth_header_for,
     get_cancellation_reason,
@@ -88,6 +90,34 @@ async def test_lista_movimientos_generados_por_consumo_real(
     assert movement["tipo"] == "VENTA_CONSUMO_RECETA"
     assert movement["order_item_id"] == item_id
     assert Decimal(movement["cantidad"]) == Decimal("2")
+
+
+@pytest.mark.asyncio
+async def test_movimiento_expone_ingredient_id_y_location_id_reales(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Incremento 5 (10_MODULE_04_SPEC.md v1.7 §K.6): `ingredient_id`/
+    `location_id` en la respuesta deben coincidir con la fila real de
+    `ingredient_stocks` a la que apunta `ingredient_stock_id` — antes de
+    este incremento la respuesta no exponía ninguno de los dos."""
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    product, unit, ingredient, recipe, recipe_item = await _setup_recipe(db_session, company, location)
+    admin, _ = await _admin(db_session, company, location)
+    headers = auth_header_for(admin)
+
+    order = await _create_order_with_item(client, headers, str(location.id), str(product.id))
+    item_id = order["items"][0]["id"]
+    await client.post(f"/api/v1/orders/{order['id']}/items/{item_id}/send-to-kitchen", headers=headers)
+
+    response = await client.get("/api/v1/inventory-movements", headers=headers)
+    assert response.status_code == 200
+    movement = response.json()["items"][0]
+
+    stock_stmt = select(IngredientStock).where(IngredientStock.id == uuid.UUID(movement["ingredient_stock_id"]))
+    stock = (await db_session.execute(stock_stmt)).scalar_one()
+    assert movement["ingredient_id"] == str(stock.ingredient_id) == str(ingredient.id)
+    assert movement["location_id"] == str(stock.location_id) == str(location.id)
 
 
 @pytest.mark.asyncio

@@ -1,8 +1,11 @@
 # GastroERP — Módulo 04: Recetas / Inventario (Backend)
 
-**Versión:** 1.6 — FINAL, backend completo (4 incrementos). Cierra
+**Versión:** 1.7 — FINAL, backend completo (5 incrementos). Cierra
 ambigüedad de `inventory.view` (CAJERO/GARZÓN/COCINA sin acceso, por
-defecto, ampliable cuando exista un caso de uso real).
+defecto, ampliable cuando exista un caso de uso real). Incremento 5:
+merma automática en cascada de `cancel_order` (§E.7) +
+`ingredient_id`/`location_id` propios en `InventoryMovementResponse`
+(§K.6).
 **Depende de:** `AUDITORIA_MODULO_04_RECETAS_INVENTARIO.md` (D1-D4 cerradas),
 `06_MODULE_02_SPEC.md` v1.5, `08_MODULE_03_CAJA_SPEC.md` v1.6.
 **No autoriza desarrollo todavía.**
@@ -292,9 +295,9 @@ pierde), mismo patrón de test que ya expuso bugs reales en Módulos 02/03.
      de esa variante — no se puede asignar la receta de un producto
      distinto.
 5. Frontend — Bloques 1-3, cerrados. ✅ Cerrado.
-6. **Nuevo — 2 correcciones finales encontradas al construir el frontend
-   completo (§E.7 arriba + gap de contrato), última pasada antes de
-   cerrar el módulo del todo:**
+6. **2 correcciones finales encontradas al construir el frontend completo
+   (§E.7 arriba + gap de contrato), última pasada antes de cerrar el
+   módulo del todo. ✅ Cerrado (Incremento 5):**
    - `cancel_order`: merma automática en cascada para ítems ya con
      `recipe_id` (§E.7, corrección de regla de negocio).
    - `InventoryMovementResponse` agrega `ingredient_id` y `location_id`
@@ -302,6 +305,12 @@ pierde), mismo patrón de test que ya expuso bugs reales en Módulos 02/03.
      internamente) — hoy el frontend no puede mostrar nombres sin un
      filtro activo porque la respuesta no los expone directo. Aditivo
      puro, no rompe el contrato existente.
+
+Módulo 04 backend: **CERRADO POR COMPLETO** (Incrementos 1-5). Sin deuda
+técnica pendiente más allá de las categorías B (ajustes manuales de
+stock, conteo físico/`inventory_counts`) y C (FIFO real, transferencias
+entre locales, compras/proveedores) ya diferidas desde el principio (§B,
+§C) — nunca prometidas para este alcance.
 
 ---
 

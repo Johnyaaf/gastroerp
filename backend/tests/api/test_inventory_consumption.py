@@ -458,3 +458,120 @@ async def test_cancelar_desde_recibido_requiere_cancel_in_progress(
         headers=auth_header_for(actor_user),
     )
     assert response.status_code == expected_status
+
+
+# --------------------------------------------------------------------------
+# Merma automática en cascada de anulación completa (10_MODULE_04_SPEC.md
+# v1.7 §E.7, §K.6, Incremento 5 — corrige `cancel_order` de Módulo 02)
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_cancelar_orden_con_item_consumido_genera_merma_automatica_sin_revertir_stock(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Anular la orden completa (no ítem por ítem) con un ítem que ya
+    consumió receta: se genera un movimiento MERMA automático (nunca
+    pregunta merma/devolución, nunca reversa) con el motivo heredado de la
+    orden, y el stock queda igual que después del consumo original."""
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    _, product, unit, ingredient, recipe, recipe_item = await _setup_recipe(
+        db_session, company, location, cantidad="2", merma_pct="0"
+    )
+    admin, _ = await _admin(db_session, company, location)
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+    headers = auth_header_for(admin)
+
+    order = await _create_order_with_item(client, headers, str(location.id), str(product.id))
+    item_id = order["items"][0]["id"]
+    await client.post(f"/api/v1/orders/{order['id']}/items/{item_id}/send-to-kitchen", headers=headers)
+
+    stock_after_consumption = await _get_ingredient_stock(db_session, ingredient.id, location.id)
+    assert stock_after_consumption.stock_actual == Decimal("-2")
+
+    response = await client.post(
+        f"/api/v1/orders/{order['id']}/cancel",
+        json={"cancellation_reason_id": str(reason.id)},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["estado_servicio"] == "anulada"
+    assert body["items"][0]["estado"] == "cancelado"
+
+    # Nunca reversa (§E.7): el stock queda exactamente igual que después del
+    # consumo, no vuelve a 0.
+    stock_after_cancel = await _get_ingredient_stock(db_session, ingredient.id, location.id)
+    assert stock_after_cancel.stock_actual == Decimal("-2")
+
+    movements = await _movements_for_item(db_session, item_id)
+    assert len(movements) == 2
+    consumo = next(m for m in movements if m.tipo == "VENTA_CONSUMO_RECETA")
+    merma = next(m for m in movements if m.tipo == "MERMA")
+    assert merma.movimiento_reversa_de_id == consumo.id
+    # Motivo heredado del cancellation_reason_id de la orden, no uno pedido
+    # ítem por ítem.
+    assert merma.cancellation_reason_id == reason.id
+    assert merma.stock_anterior == merma.stock_posterior == Decimal("-2")
+
+
+@pytest.mark.asyncio
+async def test_cancelar_orden_con_items_mixtos_solo_genera_merma_para_el_que_consumio(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Orden con dos ítems: uno con receta ya enviado a cocina (consumió) y
+    otro sin receta que nunca consumió nada. La cascada de anulación solo
+    genera MERMA para el primero — el segundo se cancela exactamente igual
+    que hoy, sin ningún movimiento asociado."""
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    _, product_con_receta, unit, ingredient, recipe, recipe_item = await _setup_recipe(
+        db_session, company, location, cantidad="2", merma_pct="0"
+    )
+    product_sin_receta = await make_product(db_session, company, category, nombre="Bebida embotellada")
+    admin, _ = await _admin(db_session, company, location)
+    await seed_global_catalogs(db_session)
+    reason = await get_cancellation_reason(db_session)
+    headers = auth_header_for(admin)
+
+    order = await _create_order_with_item(
+        client, headers, str(location.id), str(product_con_receta.id)
+    )
+    item_con_receta_id = order["items"][0]["id"]
+    await client.post(
+        f"/api/v1/orders/{order['id']}/items/{item_con_receta_id}/send-to-kitchen", headers=headers
+    )
+
+    add_item_response = await client.post(
+        f"/api/v1/orders/{order['id']}/items",
+        json={
+            "client_request_id": str(uuid.uuid4()),
+            "product_id": str(product_sin_receta.id),
+            "cantidad": "1",
+        },
+        headers=headers,
+    )
+    assert add_item_response.status_code == 201
+    item_sin_receta_id = add_item_response.json()["id"]
+    assert add_item_response.json()["recipe_id"] is None
+
+    response = await client.post(
+        f"/api/v1/orders/{order['id']}/cancel",
+        json={"cancellation_reason_id": str(reason.id)},
+        headers=headers,
+    )
+    assert response.status_code == 200
+    body = response.json()
+    items_by_id = {item["id"]: item for item in body["items"]}
+    assert items_by_id[item_con_receta_id]["estado"] == "cancelado"
+    assert items_by_id[item_sin_receta_id]["estado"] == "cancelado"
+
+    movements_con_receta = await _movements_for_item(db_session, item_con_receta_id)
+    assert len(movements_con_receta) == 2  # consumo original + merma automática
+    assert any(m.tipo == "MERMA" for m in movements_con_receta)
+
+    movements_sin_receta = await _movements_for_item(db_session, item_sin_receta_id)
+    assert movements_sin_receta == []

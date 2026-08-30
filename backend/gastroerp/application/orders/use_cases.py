@@ -583,6 +583,15 @@ async def cancel_order(
             # que ya rechaza cualquier transición sobre una orden anulada
             # por el resto de las funciones de este módulo.
             continue
+
+        if item.recipe_id is not None:
+            # §E.7 (10_MODULE_04_SPEC.md v1.7): la cascada de anulación
+            # completa no le pregunta a nadie ítem por ítem "merma vs.
+            # devolución" — siempre MERMA, nunca reversa, motivo heredado
+            # del cancellation_reason_id de la orden. Mismo mecanismo que
+            # `cancel_item` con `inventory_disposition="merma"`.
+            await _reverse_recipe_consumption_for_item(session, actor, item, reason, "merma")
+
         await write_order_audit(
             session,
             actor,
