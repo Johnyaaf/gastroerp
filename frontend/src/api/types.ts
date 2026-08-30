@@ -262,6 +262,42 @@ export interface RecipeResponse {
   items: RecipeItemResponse[];
 }
 
+/** `GET /ingredients/{id}/stocks` (10_MODULE_04_SPEC.md v1.5 §K.4, verificado
+ * contra el OpenAPI real, Bloque 3 del frontend): stock físico por local de
+ * un ingrediente. Sin acción de edición directa — no existe ese endpoint a
+ * propósito (rompería la cadena auditable, §A). */
+export interface IngredientStockResponse {
+  id: string;
+  ingredient_id: string;
+  location_id: string;
+  stock_actual: string;
+  costo_promedio_ponderado: string;
+  stock_minimo: string;
+}
+
+/** `GET /inventory-movements` — solo lectura, insert-only en el backend.
+ * `ingredient_stock_id` es la ÚNICA referencia al origen de la fila (no
+ * trae `ingredient_id`/`location_id` propios) — ver el gap documentado en
+ * `MovimientosInventarioPage.tsx` sobre cómo se resuelve (o no) el nombre
+ * del ingrediente/local en cada fila. */
+export interface InventoryMovementResponse {
+  id: string;
+  ingredient_stock_id: string;
+  tipo: string;
+  order_item_id: string | null;
+  purchase_receipt_item_id: string | null;
+  inventory_count_item_id: string | null;
+  cancellation_reason_id: string | null;
+  movimiento_reversa_de_id: string | null;
+  cantidad: string;
+  costo_unitario: string;
+  stock_anterior: string;
+  stock_posterior: string;
+  usuario_id: string;
+  observacion: string | null;
+  created_at: string;
+}
+
 export interface ProductModifierResponse {
   id: string;
   product_id: string;

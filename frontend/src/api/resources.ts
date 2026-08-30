@@ -19,6 +19,8 @@ import type {
   CategoryResponse,
   CompanyResponse,
   IngredientResponse,
+  IngredientStockResponse,
+  InventoryMovementResponse,
   KitchenStationResponse,
   LocationResponse,
   ModifierGroupResponse,
@@ -673,6 +675,33 @@ export const createRecipe = (payload: CreateRecipePayload): Promise<RecipeRespon
 export const updateRecipe = (id: string, payload: UpdateRecipePayload): Promise<RecipeResponse> =>
   apiRequest(`/recipes/${id}`, { method: 'PATCH', body: payload })
 
+export interface ListIngredientStocksParams extends ListParams {
+  location_id?: string
+}
+
+/** Solo lectura — sin acción de ajuste directo de `stock_actual`, ese
+ * endpoint no existe a propósito (10_MODULE_04_SPEC.md §D). */
+export const listIngredientStocks = (
+  ingredientId: string,
+  params?: ListIngredientStocksParams,
+): Promise<Page<IngredientStockResponse>> => apiRequest(withQuery(`/ingredients/${ingredientId}/stocks`, params))
+
+export interface ListInventoryMovementsParams extends ListParams {
+  ingredient_id?: string
+  location_id?: string
+  tipo?: string
+  /** YYYY-MM-DD */
+  fecha_desde?: string
+  /** YYYY-MM-DD */
+  fecha_hasta?: string
+}
+
+/** Solo lectura — sin endpoint de escritura manual de movimientos
+ * (categoría B del backend, fuera de alcance). */
+export const listInventoryMovements = (
+  params?: ListInventoryMovementsParams,
+): Promise<Page<InventoryMovementResponse>> => apiRequest(withQuery('/inventory-movements', params))
+
 // --------------------------------------------------------------------------
 // Órdenes (Módulo 02 — 06_MODULE_02_SPEC.md §H, contratos verificados)
 // --------------------------------------------------------------------------
@@ -725,9 +754,15 @@ export const addOrderItem = (orderId: string, payload: CreateOrderItemPayload): 
 export const sendItemToKitchen = (orderId: string, itemId: string): Promise<OrderItemResponse> =>
   apiRequest(`/orders/${orderId}/items/${itemId}/send-to-kitchen`, { method: 'POST' })
 
+/** `inventory_disposition` (10_MODULE_04_SPEC.md v1.6 §E.3, verificado
+ * contra el OpenAPI real, Bloque 3 del frontend): obligatorio solo si el
+ * ítem que se cancela ya tiene `recipe_id` (ya consumió inventario real) —
+ * "merma" no vuelve al stock, "devolucion_venta" sí (vía `AJUSTE_POSITIVO`
+ * en el backend). Ausente/`null` si el ítem nunca consumió nada. */
 export interface CancelOrderItemPayload {
   cancellation_reason_id: string
   cancelacion_detalle?: string | null
+  inventory_disposition?: 'merma' | 'devolucion_venta' | null
 }
 
 /** Permiso resuelto dinámicamente server-side según el estado real del

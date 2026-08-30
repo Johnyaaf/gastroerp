@@ -7,18 +7,20 @@ import {
   activateIngredient,
   createIngredient,
   deactivateIngredient,
+  listIngredientStocks,
   listIngredients,
   listUnitsOfMeasure,
   updateIngredient,
 } from '@/api/resources'
-import type { IngredientResponse } from '@/api/types'
+import type { IngredientResponse, IngredientStockResponse } from '@/api/types'
+import { useActiveLocation } from '@/location/LocationContext'
 import { usePaginatedResource } from '@/hooks/usePaginatedResource'
 import { useApiResource } from '@/hooks/useApiResource'
 import { useToast } from '@/components/ui/Toast'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
 import { Select } from '@/components/ui/Select'
-import { StatusBadge } from '@/components/ui/Badge'
+import { Badge, StatusBadge } from '@/components/ui/Badge'
 import { PageHeader } from '@/components/layout/PageHeader'
 import { DataTable, type Column } from '@/components/ui/DataTable'
 import { Drawer } from '@/components/ui/Drawer'
@@ -48,6 +50,13 @@ export function IngredientesPage() {
   const { hasPermission } = useAuth()
   const toast = useToast()
   const canManage = hasPermission('ingredients.manage')
+  const canViewStock = hasPermission('inventory.view')
+  const { locations } = useActiveLocation()
+  const locationNameById = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const location of locations) map.set(location.id, location.nombre)
+    return map
+  }, [locations])
 
   const unitsResource = useApiResource(() => listUnitsOfMeasure({ limit: 200 }), true)
   const units = useMemo(() => unitsResource.data?.items ?? [], [unitsResource.data])
@@ -69,6 +78,13 @@ export function IngredientesPage() {
   const [saving, setSaving] = useState(false)
   const [confirmTarget, setConfirmTarget] = useState<IngredientResponse | null>(null)
   const [deactivating, setDeactivating] = useState(false)
+
+  const [stockTarget, setStockTarget] = useState<IngredientResponse | null>(null)
+  const stockResource = useApiResource(
+    () => listIngredientStocks(stockTarget!.id, { limit: 200 }),
+    stockTarget !== null,
+    [stockTarget?.id],
+  )
 
   function openCreate() {
     setForm(EMPTY_FORM)
@@ -163,24 +179,33 @@ export function IngredientesPage() {
     { key: 'estado', header: 'Estado', render: (row) => <StatusBadge value={row.activo} /> },
   ]
 
-  if (canManage) {
+  if (canManage || canViewStock) {
     columns.push({
       key: 'acciones',
       header: 'Acciones',
       className: 'text-right',
       render: (row) => (
         <div className="flex justify-end gap-2">
-          <Button type="button" variant="ghost" size="sm" onClick={() => openEdit(row)}>
-            Editar
-          </Button>
-          {row.activo ? (
-            <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmTarget(row)}>
-              Desactivar
+          {canViewStock && (
+            <Button type="button" variant="ghost" size="sm" onClick={() => setStockTarget(row)}>
+              Ver stock
             </Button>
-          ) : (
-            <Button type="button" variant="ghost" size="sm" onClick={() => handleActivate(row)}>
-              Activar
-            </Button>
+          )}
+          {canManage && (
+            <>
+              <Button type="button" variant="ghost" size="sm" onClick={() => openEdit(row)}>
+                Editar
+              </Button>
+              {row.activo ? (
+                <Button type="button" variant="ghost" size="sm" onClick={() => setConfirmTarget(row)}>
+                  Desactivar
+                </Button>
+              ) : (
+                <Button type="button" variant="ghost" size="sm" onClick={() => handleActivate(row)}>
+                  Activar
+                </Button>
+              )}
+            </>
           )}
         </div>
       ),
@@ -190,6 +215,26 @@ export function IngredientesPage() {
   const unitOptions = [
     { value: '', label: 'Selecciona una unidad de medida' },
     ...units.map((unit) => ({ value: unit.id, label: unit.nombre })),
+  ]
+
+  const stockColumns: Column<IngredientStockResponse>[] = [
+    { key: 'local', header: 'Local', render: (row) => locationNameById.get(row.location_id) ?? '—' },
+    {
+      key: 'stock_actual',
+      header: 'Stock actual',
+      render: (row) => {
+        const value = Number(row.stock_actual)
+        const isNegative = value < 0
+        return (
+          <span className={isNegative ? 'flex items-center gap-2 font-semibold text-danger-700' : undefined}>
+            {row.stock_actual}
+            {isNegative && <Badge tone="danger">Negativo</Badge>}
+          </span>
+        )
+      },
+    },
+    { key: 'costo_promedio', header: 'Costo promedio ponderado', render: (row) => row.costo_promedio_ponderado },
+    { key: 'stock_minimo', header: 'Stock mínimo', render: (row) => row.stock_minimo },
   ]
 
   return (
@@ -306,6 +351,25 @@ export function IngredientesPage() {
         onConfirm={handleConfirmDeactivate}
         onCancel={() => setConfirmTarget(null)}
       />
+
+      <Drawer
+        open={stockTarget !== null}
+        onClose={() => setStockTarget(null)}
+        title={stockTarget ? `Stock — ${stockTarget.nombre}` : 'Stock'}
+      >
+        <div className="flex flex-col gap-4">
+          {stockResource.loading && <LoadingState label="Cargando stock…" />}
+          {stockResource.error && <ErrorState description="No se pudo cargar el stock del ingrediente." />}
+          {!stockResource.loading && !stockResource.error && (
+            <DataTable
+              columns={stockColumns}
+              rows={stockResource.data?.items ?? []}
+              getRowKey={(row) => row.id}
+              emptyMessage="Este ingrediente todavía no tiene stock registrado en ningún local."
+            />
+          )}
+        </div>
+      </Drawer>
     </div>
   )
 }

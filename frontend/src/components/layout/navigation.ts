@@ -1,4 +1,5 @@
 import {
+  ArrowLeftRight,
   Ban,
   Banknote,
   BookOpen,
@@ -73,6 +74,10 @@ export const NAV_ITEMS: NavItem[] = [
   // implementado todavía) — no son excluyentes.
   { label: 'Recetas', to: '/recetas', icon: BookOpen, permission: 'recipes.view' },
   { label: 'Ingredientes', to: '/ingredientes', icon: Wheat, permission: 'ingredients.view' },
+  // Bloque 3 (§E.6): trazabilidad de solo lectura, gateada por
+  // `inventory.view` — el mismo permiso que GET /ingredients/{id}/stocks
+  // (ADMIN/GERENTE/BODEGA únicamente, backend ya cerrado).
+  { label: 'Movimientos de inventario', to: '/movimientos-inventario', icon: ArrowLeftRight, permission: 'inventory.view' },
   { label: 'Unidades de medida', to: '/unidades-de-medida', icon: Ruler, permission: 'units_of_measure.view' },
   { label: 'Categorías', to: '/categorias', icon: Tags, permission: 'categories.view' },
   { label: 'Estaciones de cocina', to: '/estaciones', icon: ChefHat, permission: 'kitchen_stations.view' },

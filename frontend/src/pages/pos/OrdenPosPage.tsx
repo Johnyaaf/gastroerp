@@ -136,6 +136,7 @@ export function OrdenPosPage() {
       await cancelOrderItem(order.id, cancelTarget.id, {
         cancellation_reason_id: payload.cancellationReasonId,
         cancelacion_detalle: payload.detalle,
+        inventory_disposition: payload.inventoryDisposition,
       })
       await fetchOrder()
       setCancelTarget(null)
@@ -327,6 +328,7 @@ export function OrdenPosPage() {
         onClose={() => setCancelTarget(null)}
         onConfirm={(payload) => void handleConfirmCancelItem(payload)}
         submitting={cancelingItem}
+        requiresInventoryDisposition={cancelTarget?.recipe_id != null}
       />
 
       <CancellationModal
