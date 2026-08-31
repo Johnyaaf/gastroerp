@@ -1,6 +1,6 @@
 # GastroERP — Módulo 05: Compras / Proveedores (Backend)
 
-**Versión:** 1.1 — Incremento 1 cerrado
+**Versión:** 1.2 — Incremento 1 cerrado. Agrega 2 validaciones de integridad encontradas al cerrar el Incremento 2 (estado y coherencia de la orden vinculada).
 **Depende de:** `AUDITORIA_MODULO_05_COMPRAS.md` (D1-D4 cerradas),
 `10_MODULE_04_SPEC.md` v1.7 (Recetas/Inventario, cerrado).
 **Incremento 1 autorizado y cerrado** (`suppliers` + `purchase_orders`/
@@ -189,6 +189,19 @@ separado la recepción normal (el propio `inventory_movements` tipo
 - Devolver más cantidad de la disponible neta
   (`cantidad_recibida - cantidad_devuelta`) → rechazado (422).
 - Recepción sin `purchase_order_id` → válida (D3).
+- **Nuevas — gaps reales encontrados al cerrar el Incremento 2, no
+  estaban explícitas aquí aunque se desprenden directo del diseño de
+  `§E`:**
+  - Recepción con `purchase_order_id` apuntando a una orden en
+    `borrador`, `cancelada` o `recibida_completa` → rechazado (422). Solo
+    se puede recibir contra una orden `enviada` o `recibida_parcial` —
+    recibir contra un `borrador` no tiene sentido (nunca se le pidió al
+    proveedor), y una orden `cancelada`/ya `recibida_completa` no debería
+    aceptar más recepciones vinculadas.
+  - Recepción cuyo `location_id`/`supplier_id` no coincide con los de la
+    `purchase_order` enlazada → rechazado (422). El vínculo pierde
+    sentido si el local o el proveedor no son los mismos que los de la
+    orden original.
 
 ---
 
@@ -219,7 +232,9 @@ sincronización a ADMIN de empresas existentes, regla ya establecida).
    todavía). ✅ Cerrado (commit `afa119a`, 97 tests).
 2. `purchases`/`purchase_receipt_items`: recepción real (con y sin
    orden previa), activación de `COMPRA` + recálculo de CPP, transición
-   automática a `recibida_parcial`/`recibida_completa`.
+   automática a `recibida_parcial`/`recibida_completa`. ✅ Cerrado
+   (commit `c82e521`, 39 tests, incluida concurrencia real de 8
+   recepciones simultáneas).
 3. Devolución a proveedor (`DEVOLUCION_COMPRA`, permiso `purchases.return`,
    validación de cantidad neta disponible).
 4. Frontend — documento aparte, mismo patrón que los módulos anteriores.
