@@ -39,6 +39,7 @@ from gastroerp.domain.locations.models import Location
 from gastroerp.domain.payment_methods.models import PaymentMethod
 from gastroerp.domain.products.models import Product
 from gastroerp.domain.purchase_orders.models import PurchaseItem, PurchaseOrder
+from gastroerp.domain.purchases.models import Purchase, PurchaseReceiptItem
 from gastroerp.domain.recipes.models import Recipe, RecipeItem
 from gastroerp.domain.roles.models import Role
 from gastroerp.domain.suppliers.models import Supplier
@@ -390,6 +391,54 @@ async def make_purchase_item(
         ingredient_id=ingredient.id,
         cantidad_pedida=cantidad_pedida,
         costo_unitario_estimado=costo_unitario_estimado,
+    )
+    session.add(item)
+    await session.flush()
+    return item
+
+
+async def make_purchase(
+    session: AsyncSession,
+    company: Company,
+    location: Location,
+    supplier: Supplier,
+    usuario_id: uuid.UUID,
+    *,
+    purchase_order: PurchaseOrder | None = None,
+    fecha: date | None = None,
+    numero_documento: str | None = None,
+) -> Purchase:
+    purchase = Purchase(
+        id=uuid.uuid4(),
+        purchase_order_id=purchase_order.id if purchase_order else None,
+        company_id=company.id,
+        location_id=location.id,
+        supplier_id=supplier.id,
+        usuario_id=usuario_id,
+        fecha=fecha or date.today(),
+        numero_documento=numero_documento,
+    )
+    session.add(purchase)
+    await session.flush()
+    return purchase
+
+
+async def make_purchase_receipt_item(
+    session: AsyncSession,
+    purchase: Purchase,
+    ingredient: Ingredient,
+    *,
+    cantidad_recibida: Decimal = Decimal("10"),
+    costo_unitario_real: Decimal = Decimal("500"),
+    cantidad_devuelta: Decimal = Decimal("0"),
+) -> PurchaseReceiptItem:
+    item = PurchaseReceiptItem(
+        id=uuid.uuid4(),
+        purchase_id=purchase.id,
+        ingredient_id=ingredient.id,
+        cantidad_recibida=cantidad_recibida,
+        costo_unitario_real=costo_unitario_real,
+        cantidad_devuelta=cantidad_devuelta,
     )
     session.add(item)
     await session.flush()

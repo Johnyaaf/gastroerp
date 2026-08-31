@@ -29,6 +29,7 @@ from gastroerp.api.v1 import (
     payments,
     products,
     purchase_orders,
+    purchases,
     recipes,
     roles,
     suppliers,
@@ -84,3 +85,4 @@ gastroerp.include_router(recipes.router, prefix="/api/v1")
 gastroerp.include_router(inventory_movements.router, prefix="/api/v1")
 gastroerp.include_router(suppliers.router, prefix="/api/v1")
 gastroerp.include_router(purchase_orders.router, prefix="/api/v1")
+gastroerp.include_router(purchases.router, prefix="/api/v1")

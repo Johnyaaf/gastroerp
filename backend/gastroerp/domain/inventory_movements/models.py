@@ -10,18 +10,19 @@ forma inequívoca, ahora que `ingredients` es company-scoped).
 
 Columnas de origen NO polimórficas (FK reales por columna, mismo patrón ya
 corregido en la auditoría Code-Ready del Módulo 01): `order_item_id`
-(consumo por venta), `purchase_receipt_item_id` (reservada, sin tabla de
-compras todavía — módulo aparte, fuera de alcance de GastroERP por ahora),
+(consumo por venta), `purchase_receipt_item_id` (recepción de compras,
+tipo `COMPRA` — FK real agregada en 12_MODULE_05_SPEC.md v1.1 §D,
+Incremento 2, ahora que `purchase_receipt_items` existe),
 `inventory_count_item_id` (reservada, sin tabla de conteo físico todavía —
 categoría B, no incluida en este incremento), `cancellation_reason_id`
 (motivo obligatorio en ajustes/mermas), `movimiento_reversa_de_id`
 (auto-referencia: la reversión de un consumo al cancelar un ítem apunta al
 movimiento `VENTA_CONSUMO_RECETA` original — §E.3).
 
-`purchase_receipt_item_id`/`inventory_count_item_id` son UUID simples sin
-`ForeignKeyConstraint` (mismo patrón ya usado para `product_variants.recipe_id`
-antes de que `recipes` existiera): las tablas que referencian todavía no
-existen en este esquema.
+`inventory_count_item_id` sigue siendo UUID simple sin `ForeignKeyConstraint`
+(mismo patrón ya usado para `product_variants.recipe_id` antes de que
+`recipes` existiera): la tabla de conteo físico todavía no existe en este
+esquema (categoría B).
 """
 
 import uuid
@@ -68,10 +69,10 @@ class InventoryMovement(Base):
     order_item_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("order_items.id"), nullable=True, index=True
     )
-    # Reservadas: sin ForeignKeyConstraint hasta que esas tablas existan.
     purchase_receipt_item_id: Mapped[uuid.UUID | None] = mapped_column(
-        UUID(as_uuid=True), nullable=True
+        UUID(as_uuid=True), ForeignKey("purchase_receipt_items.id"), nullable=True, index=True
     )
+    # Reservada: sin ForeignKeyConstraint hasta que esa tabla exista (categoría B).
     inventory_count_item_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True
     )
