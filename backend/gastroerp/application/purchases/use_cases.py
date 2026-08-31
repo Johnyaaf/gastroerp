@@ -1,32 +1,34 @@
 """
-Casos de uso de recepción de compras (12_MODULE_05_SPEC.md v1.1 §D, §E,
-§F.1-2, §H, Incremento 2).
+Casos de uso de recepción de compras y devolución a proveedor
+(12_MODULE_05_SPEC.md v1.2 §D, §E, §F.1-4, §H, §J, Incrementos 2-3).
 
 Activa por primera vez `ingredient_stocks.costo_promedio_ponderado` (§A) —
-hasta este incremento solo salía stock por consumo (Módulo 04), nunca
+hasta el Incremento 2 solo salía stock por consumo (Módulo 04), nunca
 entraba por ningún flujo real. `_get_or_create_ingredient_stock_locked`
 duplica intencionalmente el helper homónimo de
 `application/orders/use_cases.py` (mismo idioma `INSERT ... ON CONFLICT DO
 NOTHING` + `SELECT ... FOR UPDATE`, ya usado y probado en Módulo 04) en vez
 de importarlo: es una función privada de ese módulo, y tocar un caso de uso
-de Módulo 02 ya cerrado está fuera del alcance de este incremento.
+de Módulo 02 ya cerrado está fuera del alcance de este módulo.
 
-Sin `PATCH`/`send`/`cancel` (a diferencia de `purchase_orders`): una
-recepción ya registrada es un hecho consumado, insert-only (§F.6) — se
-corrige con una devolución aparte (Incremento 3, todavía no existe), nunca
-editando ni borrando la fila.
+`create_purchase` es insert-only (§F.6) — una recepción ya registrada es un
+hecho consumado, se corrige con `return_receipt_item` (devolución, §F.3-4,
+Incremento 3), nunca editando ni borrando la fila. La devolución tampoco
+edita/borra: solo ajusta `stock_actual` e incrementa
+`purchase_receipt_items.cantidad_devuelta`, genera un `inventory_movements`
+tipo `DEVOLUCION_COMPRA` nuevo (insert-only también) y NO recalcula el CPP
+(§F.3: "el costo ya quedó promediado al recibir; una devolución no deshace
+un promedio").
 
 Location-scoped, mismo helper de alcance que
 `application/purchase_orders/use_cases.py` (empresa distinta -> 404, misma
 empresa pero fuera de `user_locations` -> 403, ADMIN sin restricción).
 
-Gaps reales reportados en la entrega (§J no los lista, no se inventan
-validaciones adicionales sin que el documento las pida):
-- No se exige que `purchase_order_id`, cuando viene, esté en estado
-  `enviada`/`recibida_parcial` — el diagrama de §E lo sugiere, pero §J
-  (la lista explícita de validaciones de este incremento) no lo incluye.
-- No se exige que `location_id`/`supplier_id` de la recepción coincidan
-  con los de la orden enlazada.
+§J v1.2 (2 validaciones agregadas al cerrar el Incremento 2, cerradas
+ahora en el Incremento 3): `purchase_order_id`, cuando viene, debe apuntar
+a una orden `enviada`/`recibida_parcial` (`_get_purchase_order_in_scope`);
+`location_id`/`supplier_id` de la recepción deben coincidir con los de la
+orden vinculada (`create_purchase`).
 """
 
 import uuid
@@ -38,7 +40,12 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from gastroerp.application.auth.context import AuthContext
-from gastroerp.application.purchases.dto import CreatePurchaseInput, PurchaseReceiptItemInput
+from gastroerp.application.purchases.dto import (
+    CreatePurchaseInput,
+    PurchaseReceiptItemInput,
+    ReturnReceiptItemInput,
+)
+from gastroerp.domain.audit.models import AuditLog
 from gastroerp.domain.errors import ForbiddenError, NotFoundError, ValidationError
 from gastroerp.domain.ingredients.models import Ingredient, IngredientStock
 from gastroerp.domain.inventory_movements.models import InventoryMovement
@@ -78,14 +85,27 @@ async def _validate_supplier(
     return supplier
 
 
+_RECEIVABLE_PURCHASE_ORDER_STATES: frozenset[str] = frozenset({"enviada", "recibida_parcial"})
+
+
 async def _get_purchase_order_in_scope(
     session: AsyncSession, actor: AuthContext, purchase_order_id: uuid.UUID
 ) -> PurchaseOrder:
+    """§J (v1.2, gaps cerrados en el Incremento 3): la orden vinculada debe
+    estar `enviada`/`recibida_parcial` — recibir contra un `borrador` no
+    tiene sentido (nunca se le pidió al proveedor), y una orden
+    `cancelada`/ya `recibida_completa` no debería aceptar más recepciones
+    vinculadas."""
     order = await session.get(PurchaseOrder, purchase_order_id)
     if order is None or order.company_id != actor.company_id:
         raise ValidationError("Orden de compra no encontrada")
     if not actor.can_access_location(order.location_id):
         raise ForbiddenError("No tiene acceso al local de esta orden de compra")
+    if order.estado not in _RECEIVABLE_PURCHASE_ORDER_STATES:
+        raise ValidationError(
+            "Solo se puede recibir contra una orden de compra en estado enviada o "
+            "recibida_parcial"
+        )
     return order
 
 
@@ -113,6 +133,64 @@ async def _get_purchase_or_404(
     if not actor.can_access_location(purchase.location_id):
         raise ForbiddenError("No tiene acceso a este local")
     return purchase
+
+
+async def _write_audit(
+    session: AsyncSession,
+    actor: AuthContext,
+    *,
+    accion: str,
+    entidad_id: uuid.UUID,
+    valor_anterior: dict | None,
+    valor_nuevo: dict | None,
+    ip: str | None,
+) -> None:
+    session.add(
+        AuditLog(
+            id=uuid.uuid4(),
+            company_id=actor.company_id,
+            usuario_id=actor.user_id,
+            accion=accion,
+            modulo="purchasing.purchases",
+            entidad="purchase_receipt_item",
+            entidad_id=entidad_id,
+            valor_anterior=valor_anterior,
+            valor_nuevo=valor_nuevo,
+            ip=ip,
+        )
+    )
+
+
+async def _get_receipt_item_or_404(
+    session: AsyncSession, actor: AuthContext, purchase_id: uuid.UUID, receipt_item_id: uuid.UUID
+) -> tuple[Purchase, PurchaseReceiptItem]:
+    purchase = await _get_purchase_or_404(session, actor, purchase_id)
+    receipt_item = await session.get(PurchaseReceiptItem, receipt_item_id)
+    if receipt_item is None or receipt_item.purchase_id != purchase.id:
+        raise NotFoundError("Ítem de recepción no encontrado")
+    return purchase, receipt_item
+
+
+async def _get_ingredient_stock_locked(
+    session: AsyncSession, ingredient_id: uuid.UUID, location_id: uuid.UUID
+) -> IngredientStock:
+    """Mismo `SELECT ... FOR UPDATE` que `_get_or_create_ingredient_stock_locked`,
+    sin el `INSERT ... ON CONFLICT DO NOTHING`: una devolución solo aplica
+    sobre un ingrediente que ya recibió stock antes (la fila existe siempre,
+    la creó `create_purchase` en su momento)."""
+    stock = (
+        await session.execute(
+            select(IngredientStock)
+            .where(
+                IngredientStock.ingredient_id == ingredient_id,
+                IngredientStock.location_id == location_id,
+            )
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if stock is None:
+        raise NotFoundError("Stock de este ingrediente no encontrado en este local")
+    return stock
 
 
 async def _get_or_create_ingredient_stock_locked(
@@ -250,7 +328,15 @@ async def create_purchase(
     await _assert_location_in_company(session, actor, data.location_id)
     await _validate_supplier(session, actor, data.supplier_id)
     if data.purchase_order_id is not None:
-        await _get_purchase_order_in_scope(session, actor, data.purchase_order_id)
+        linked_order = await _get_purchase_order_in_scope(session, actor, data.purchase_order_id)
+        # §J (v1.2, gap cerrado en el Incremento 3): el vínculo pierde
+        # sentido si el local o el proveedor de la recepción no son los
+        # mismos que los de la orden original.
+        if linked_order.location_id != data.location_id or linked_order.supplier_id != data.supplier_id:
+            raise ValidationError(
+                "El local y el proveedor de la recepción deben coincidir con los de la "
+                "orden de compra vinculada"
+            )
     await _validate_receipt_items(session, actor, data.items)
 
     purchase = Purchase(
@@ -324,3 +410,90 @@ async def create_purchase(
     # `purchase_orders.cancel`/la devolución, Incremento 3, que sí lo hacen).
     await session.commit()
     return PurchaseDetail(purchase=purchase, items=receipt_items)
+
+
+async def return_receipt_item(
+    session: AsyncSession,
+    actor: AuthContext,
+    purchase_id: uuid.UUID,
+    receipt_item_id: uuid.UUID,
+    data: ReturnReceiptItemInput,
+    ip: str | None = None,
+) -> PurchaseReceiptItem:
+    """Devolución a proveedor (§F.3-4, §I, Incremento 3) — acción sensible,
+    siempre auditada. Genera un `inventory_movements` tipo
+    `DEVOLUCION_COMPRA` nuevo (insert-only, nunca edita el `COMPRA`
+    original), decrementa `stock_actual` y acumula
+    `purchase_receipt_items.cantidad_devuelta`. El CPP **no** se recalcula
+    (§F.3: el costo ya quedó promediado al recibir, una devolución no
+    deshace un promedio).
+
+    `SELECT ... FOR UPDATE` sobre el propio `purchase_receipt_item` (no solo
+    sobre `ingredient_stocks`, ya cubierto por `_get_ingredient_stock_locked`):
+    dos devoluciones concurrentes sobre la MISMA línea recibida deben
+    serializarse para que la validación de `cantidad_devuelta` acumulada
+    contra `cantidad_recibida` (§J) lea siempre el valor real, nunca uno
+    perdido por una carrera "leer -> validar -> escribir" sin bloqueo.
+    """
+    purchase, _ = await _get_receipt_item_or_404(session, actor, purchase_id, receipt_item_id)
+
+    if data.cantidad_devuelta <= 0:
+        raise ValidationError("La cantidad a devolver debe ser mayor a 0")
+    if not data.motivo.strip():
+        raise ValidationError("El motivo de la devolución es obligatorio")
+
+    locked_receipt_item = (
+        await session.execute(
+            select(PurchaseReceiptItem)
+            .where(PurchaseReceiptItem.id == receipt_item_id)
+            .with_for_update()
+        )
+    ).scalar_one()
+
+    disponible = locked_receipt_item.cantidad_recibida - locked_receipt_item.cantidad_devuelta
+    if data.cantidad_devuelta > disponible:
+        raise ValidationError(
+            f"No se puede devolver más de la cantidad disponible neta ({disponible})"
+        )
+
+    stock = await _get_ingredient_stock_locked(
+        session, locked_receipt_item.ingredient_id, purchase.location_id
+    )
+    stock_anterior = stock.stock_actual
+    stock_posterior = stock_anterior - data.cantidad_devuelta
+    stock.stock_actual = stock_posterior
+    # §F.3: el CPP NO se recalcula al devolver — solo se ajusta stock_actual.
+
+    cantidad_devuelta_anterior = locked_receipt_item.cantidad_devuelta
+    locked_receipt_item.cantidad_devuelta = cantidad_devuelta_anterior + data.cantidad_devuelta
+
+    session.add(
+        InventoryMovement(
+            id=uuid.uuid4(),
+            ingredient_stock_id=stock.id,
+            tipo="DEVOLUCION_COMPRA",
+            purchase_receipt_item_id=locked_receipt_item.id,
+            cantidad=data.cantidad_devuelta,
+            costo_unitario=locked_receipt_item.costo_unitario_real,
+            stock_anterior=stock_anterior,
+            stock_posterior=stock_posterior,
+            usuario_id=actor.user_id,
+            observacion=data.motivo,
+        )
+    )
+
+    await _write_audit(
+        session,
+        actor,
+        accion="purchase_receipt_item.return",
+        entidad_id=locked_receipt_item.id,
+        valor_anterior={"cantidad_devuelta": str(cantidad_devuelta_anterior)},
+        valor_nuevo={
+            "cantidad_devuelta": str(locked_receipt_item.cantidad_devuelta),
+            "cantidad_devuelta_ahora": str(data.cantidad_devuelta),
+            "motivo": data.motivo,
+        },
+        ip=ip,
+    )
+    await session.commit()
+    return locked_receipt_item

@@ -1,8 +1,9 @@
-"""Endpoints de recepción de compras (12_MODULE_05_SPEC.md v1.1 §D, §H,
-Incremento 2). Location-scoped, mismo patrón de detalle con ítems anidados
-que `api/v1/purchase_orders.py`. Sin `PATCH`/acciones de transición: una
-recepción registrada es insert-only (§F.6) — se corrige con una devolución
-aparte (`purchases.return`, Incremento 3, todavía no existe)."""
+"""Endpoints de recepción de compras y devolución a proveedor
+(12_MODULE_05_SPEC.md v1.2 §D, §H, Incrementos 2-3). Location-scoped,
+mismo patrón de detalle con ítems anidados que `api/v1/purchase_orders.py`.
+Sin `PATCH` ni acciones de transición sobre `purchases`: una recepción
+registrada es insert-only (§F.6) — se corrige con la devolución
+(`purchases.return`, acción sensible, siempre auditada)."""
 
 import uuid
 from datetime import date, datetime
@@ -15,7 +16,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from gastroerp.api.v1.pagination import Page, PaginationParams, pagination_params
 from gastroerp.application.auth.context import AuthContext
 from gastroerp.application.purchases import use_cases
-from gastroerp.application.purchases.dto import CreatePurchaseInput, PurchaseReceiptItemInput
+from gastroerp.application.purchases.dto import (
+    CreatePurchaseInput,
+    PurchaseReceiptItemInput,
+    ReturnReceiptItemInput,
+)
 from gastroerp.application.purchases.use_cases import PurchaseDetail
 from gastroerp.core.security import require_permission
 from gastroerp.domain.purchases.models import Purchase, PurchaseReceiptItem
@@ -28,6 +33,13 @@ class PurchaseReceiptItemInputRequest(BaseModel):
     ingredient_id: uuid.UUID
     cantidad_recibida: Decimal = Field(gt=0)
     costo_unitario_real: Decimal = Field(ge=0)
+
+
+class ReturnReceiptItemRequest(BaseModel):
+    cantidad_devuelta: Decimal = Field(gt=0)
+    # §F.4: texto libre, no el catálogo de cancellation_reasons — obligatorio,
+    # única justificación registrada de una acción sensible siempre auditada.
+    motivo: str = Field(min_length=1)
 
 
 class PurchaseCreateRequest(BaseModel):
@@ -159,3 +171,24 @@ async def create_purchase(
     )
     detail = await use_cases.create_purchase(session, auth, data, ip=_client_ip(request))
     return PurchaseDetailResponse.from_detail(detail)
+
+
+@router.post(
+    "/{purchase_id}/receipt-items/{receipt_item_id}/return",
+    response_model=PurchaseReceiptItemResponse,
+)
+async def return_receipt_item(
+    purchase_id: uuid.UUID,
+    receipt_item_id: uuid.UUID,
+    payload: ReturnReceiptItemRequest,
+    request: Request,
+    auth: AuthContext = Depends(require_permission("purchases.return")),
+    session: AsyncSession = Depends(get_db_session),
+) -> PurchaseReceiptItemResponse:
+    data = ReturnReceiptItemInput(
+        cantidad_devuelta=payload.cantidad_devuelta, motivo=payload.motivo
+    )
+    receipt_item = await use_cases.return_receipt_item(
+        session, auth, purchase_id, receipt_item_id, data, ip=_client_ip(request)
+    )
+    return PurchaseReceiptItemResponse.from_model(receipt_item)

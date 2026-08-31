@@ -19,3 +19,12 @@ class CreatePurchaseInput:
     purchase_order_id: uuid.UUID | None = None
     numero_documento: str | None = None
     items: list[PurchaseReceiptItemInput] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class ReturnReceiptItemInput:
+    cantidad_devuelta: Decimal
+    # §F.4: texto libre, no el catálogo de cancellation_reasons — guardado
+    # como `inventory_movements.observacion` del movimiento DEVOLUCION_COMPRA
+    # generado, sin columna propia nueva.
+    motivo: str

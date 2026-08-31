@@ -1,8 +1,11 @@
 """
-Tests de contrato HTTP de recepción de compras (12_MODULE_05_SPEC.md v1.1
-§D, §E, §F.1-2, §H, §J, Incremento 2): activación de COMPRA + recálculo de
-CPP, recepción con y sin orden previa, transición automática de estado de
-la orden (parcial vs. completa).
+Tests de contrato HTTP de recepción de compras (12_MODULE_05_SPEC.md v1.2
+§D, §E, §F.1-2, §H, §J): activación de COMPRA + recálculo de CPP, recepción
+con y sin orden previa, transición automática de estado de la orden
+(parcial vs. completa), y las 2 validaciones de §J agregadas al cerrar el
+Incremento 2 y cerradas en el Incremento 3 (estado y coherencia de la
+orden vinculada). La devolución a proveedor (§F.3-4) vive en
+`test_purchase_returns.py`.
 """
 
 import uuid
@@ -278,6 +281,131 @@ async def test_recepcion_con_orden_de_otra_empresa_es_rechazada(
             ],
         },
         headers=auth_header_for(admin_a),
+    )
+    assert response.status_code == 422
+
+
+# --------------------------------------------------------------------------
+# §J v1.2 — gaps cerrados en el Incremento 3: estado y coherencia de la
+# orden vinculada.
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("estado_no_receptivo", ["borrador", "cancelada", "recibida_completa"])
+async def test_recepcion_contra_orden_en_estado_no_receptivo_es_rechazada(
+    client: AsyncClient, db_session: AsyncSession, estado_no_receptivo: str
+) -> None:
+    """Solo se puede recibir contra una orden `enviada`/`recibida_parcial`
+    (§J v1.2) — `borrador` (nunca se le pidió al proveedor), `cancelada` y
+    `recibida_completa` quedan rechazadas."""
+    company, location, supplier, ingredient, admin, _ = await _setup(db_session)
+    order = await make_purchase_order(
+        db_session, company, location, supplier, admin.id, estado=estado_no_receptivo
+    )
+
+    response = await client.post(
+        "/api/v1/purchases",
+        json={
+            "location_id": str(location.id),
+            "supplier_id": str(supplier.id),
+            "fecha": "2026-08-31",
+            "purchase_order_id": str(order.id),
+            "items": [
+                {
+                    "ingredient_id": str(ingredient.id),
+                    "cantidad_recibida": "10",
+                    "costo_unitario_real": "500",
+                }
+            ],
+        },
+        headers=auth_header_for(admin),
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("estado_receptivo", ["enviada", "recibida_parcial"])
+async def test_recepcion_contra_orden_en_estado_receptivo_es_aceptada(
+    client: AsyncClient, db_session: AsyncSession, estado_receptivo: str
+) -> None:
+    company, location, supplier, ingredient, admin, _ = await _setup(db_session)
+    order = await make_purchase_order(
+        db_session, company, location, supplier, admin.id, estado=estado_receptivo
+    )
+
+    response = await client.post(
+        "/api/v1/purchases",
+        json={
+            "location_id": str(location.id),
+            "supplier_id": str(supplier.id),
+            "fecha": "2026-08-31",
+            "purchase_order_id": str(order.id),
+            "items": [
+                {
+                    "ingredient_id": str(ingredient.id),
+                    "cantidad_recibida": "10",
+                    "costo_unitario_real": "500",
+                }
+            ],
+        },
+        headers=auth_header_for(admin),
+    )
+    assert response.status_code == 201
+
+
+@pytest.mark.asyncio
+async def test_recepcion_con_location_id_distinto_al_de_la_orden_es_rechazada(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company, location, supplier, ingredient, admin, _ = await _setup(db_session)
+    otro_local = await make_location(db_session, company, nombre="Otro Local")
+    order = await make_purchase_order(db_session, company, location, supplier, admin.id, estado="enviada")
+
+    response = await client.post(
+        "/api/v1/purchases",
+        json={
+            "location_id": str(otro_local.id),
+            "supplier_id": str(supplier.id),
+            "fecha": "2026-08-31",
+            "purchase_order_id": str(order.id),
+            "items": [
+                {
+                    "ingredient_id": str(ingredient.id),
+                    "cantidad_recibida": "10",
+                    "costo_unitario_real": "500",
+                }
+            ],
+        },
+        headers=auth_header_for(admin),
+    )
+    assert response.status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_recepcion_con_supplier_id_distinto_al_de_la_orden_es_rechazada(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company, location, supplier, ingredient, admin, _ = await _setup(db_session)
+    otro_proveedor = await make_supplier(db_session, company, nombre="Otro Proveedor")
+    order = await make_purchase_order(db_session, company, location, supplier, admin.id, estado="enviada")
+
+    response = await client.post(
+        "/api/v1/purchases",
+        json={
+            "location_id": str(location.id),
+            "supplier_id": str(otro_proveedor.id),
+            "fecha": "2026-08-31",
+            "purchase_order_id": str(order.id),
+            "items": [
+                {
+                    "ingredient_id": str(ingredient.id),
+                    "cantidad_recibida": "10",
+                    "costo_unitario_real": "500",
+                }
+            ],
+        },
+        headers=auth_header_for(admin),
     )
     assert response.status_code == 422
 
