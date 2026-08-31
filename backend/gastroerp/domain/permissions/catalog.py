@@ -60,6 +60,19 @@ Módulo 04:
   asumir; ver informe de entrega. `inventory.adjust`/`inventory_counts.manage`
   siguen sin preset no-ADMIN — sin endpoint que los exija todavía
   (categoría B, fuera de alcance de este incremento).
+- Incremento 5 (10_MODULE_04_SPEC.md v1.7 §E.7, §K.6): sin códigos nuevos,
+  solo cambios de lógica de aplicación y de shape de respuesta.
+
+Módulo 05 (Compras/Proveedores):
+- Incremento 1 (12_MODULE_05_SPEC.md v1.0 §G): `suppliers`, `purchase_orders`
+  (CRUD + estados borrador/enviada/cancelada, sin recepción todavía). Los 7
+  códigos del catálogo se siembran completos desde ahora (mismo criterio ya
+  usado en Módulos 03/04: catálogo completo aunque el caso de uso de
+  `purchases.*`/`purchases.return` llegue en los Incrementos 2/3) — preset
+  YA CERRADO en la spec (a diferencia de Módulo 04 Incremento 1): ADMIN y
+  GERENTE los 7, BODEGA los 7 (dueño operativo natural del ciclo de
+  compra, mismo criterio que Inventario), CAJERO/GARZÓN/COCINA ninguno, ni
+  siquiera `.view` — mismo default restrictivo que `inventory.view`.
 """
 
 from dataclasses import dataclass
@@ -231,6 +244,31 @@ PERMISSIONS_CATALOG: tuple[PermissionDef, ...] = (
     PermissionDef(
         "inventory_counts.manage", "inventory.counts", "Registrar conteos físicos de inventario"
     ),
+    # --- Módulo 05, Incremento 1: suppliers, purchase_orders --------------
+    # 12_MODULE_05_SPEC.md v1.0 §G: 7 códigos sembrados completos aunque
+    # `purchases.*`/`purchases.return` no tienen endpoint real hasta los
+    # Incrementos 2/3 (mismo criterio ya usado en Módulos 03/04).
+    PermissionDef("suppliers.view", "purchasing.suppliers", "Ver proveedores de la empresa"),
+    PermissionDef(
+        "suppliers.manage", "purchasing.suppliers", "Crear, editar y desactivar proveedores"
+    ),
+    PermissionDef(
+        "purchase_orders.view", "purchasing.purchase_orders", "Ver órdenes de compra de un local"
+    ),
+    PermissionDef(
+        "purchase_orders.manage",
+        "purchasing.purchase_orders",
+        "Crear, editar, enviar y cancelar órdenes de compra",
+    ),
+    PermissionDef("purchases.view", "purchasing.purchases", "Ver recepciones de compras"),
+    PermissionDef(
+        "purchases.manage", "purchasing.purchases", "Registrar recepciones de compras"
+    ),
+    PermissionDef(
+        "purchases.return",
+        "purchasing.purchases",
+        "Registrar una devolución a proveedor (acción sensible, revierte stock ya recibido)",
+    ),
 )
 
 PERMISSION_CODES: frozenset[str] = frozenset(p.code for p in PERMISSIONS_CATALOG)
@@ -309,6 +347,20 @@ _INVENTORY_MANAGE_PERMISSIONS = (
     "units_of_measure.manage",
     "recipes.manage",
     "inventory.view",
+)
+
+# Módulo 05 §G: los 7 códigos de suppliers/purchase_orders/purchases, para
+# ADMIN, GERENTE y BODEGA (preset ya cerrado en la spec, a diferencia del
+# Módulo 04 Incremento 1). CAJERO/GARZÓN/COCINA: ninguno de los 7, ni
+# siquiera `.view` — no aparecen en ninguna tupla de preset de este módulo.
+_PURCHASING_ALL_PERMISSIONS = (
+    "suppliers.view",
+    "suppliers.manage",
+    "purchase_orders.view",
+    "purchase_orders.manage",
+    "purchases.view",
+    "purchases.manage",
+    "purchases.return",
 )
 
 # Módulo 02 §G: los 7 códigos de orders/order_items, para ADMIN y GERENTE.
@@ -393,6 +445,7 @@ ROLE_PERMISSION_PRESETS: dict[str, tuple[str, ...]] = {
         *_OPERATIONAL_MANAGE_PERMISSIONS,
         *_ORDERS_ALL_PERMISSIONS,
         *_CAJA_GERENTE_PERMISSIONS,
+        *_PURCHASING_ALL_PERMISSIONS,
     ),
     "CAJERO": (
         *_OPERATIONAL_VIEW_PERMISSIONS,
@@ -405,5 +458,9 @@ ROLE_PERMISSION_PRESETS: dict[str, tuple[str, ...]] = {
         *_CAJA_GARZON_PERMISSIONS,
     ),
     "COCINA": (*_OPERATIONAL_VIEW_PERMISSIONS, *_ORDERS_KITCHEN_PERMISSIONS),
-    "BODEGA": (*_OPERATIONAL_VIEW_PERMISSIONS, *_INVENTORY_MANAGE_PERMISSIONS),
+    "BODEGA": (
+        *_OPERATIONAL_VIEW_PERMISSIONS,
+        *_INVENTORY_MANAGE_PERMISSIONS,
+        *_PURCHASING_ALL_PERMISSIONS,
+    ),
 }

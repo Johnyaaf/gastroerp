@@ -18,7 +18,7 @@ que eso afecte el aislamiento entre tests.
 import re
 import uuid
 from collections.abc import AsyncGenerator
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 import pytest
@@ -38,8 +38,10 @@ from gastroerp.domain.kitchen_stations.models import KitchenStation
 from gastroerp.domain.locations.models import Location
 from gastroerp.domain.payment_methods.models import PaymentMethod
 from gastroerp.domain.products.models import Product
+from gastroerp.domain.purchase_orders.models import PurchaseItem, PurchaseOrder
 from gastroerp.domain.recipes.models import Recipe, RecipeItem
 from gastroerp.domain.roles.models import Role
+from gastroerp.domain.suppliers.models import Supplier
 from gastroerp.domain.tables.models import Table
 from gastroerp.domain.units_of_measure.models import UnitOfMeasure
 from gastroerp.domain.users.models import User, UserLocation
@@ -322,6 +324,72 @@ async def make_recipe_item(
         merma_pct=merma_pct,
         es_opcional=es_opcional,
         es_descontable=es_descontable,
+    )
+    session.add(item)
+    await session.flush()
+    return item
+
+
+async def make_supplier(
+    session: AsyncSession,
+    company: Company,
+    *,
+    nombre: str = "Distribuidora Test",
+    rut: str | None = None,
+    condiciones_pago: str | None = None,
+    activo: bool = True,
+) -> Supplier:
+    supplier = Supplier(
+        id=uuid.uuid4(),
+        company_id=company.id,
+        nombre=nombre,
+        rut=rut or make_valid_rut(),
+        condiciones_pago=condiciones_pago,
+        activo=activo,
+    )
+    session.add(supplier)
+    await session.flush()
+    return supplier
+
+
+async def make_purchase_order(
+    session: AsyncSession,
+    company: Company,
+    location: Location,
+    supplier: Supplier,
+    usuario_id: uuid.UUID,
+    *,
+    estado: str = "borrador",
+    fecha: date | None = None,
+) -> PurchaseOrder:
+    order = PurchaseOrder(
+        id=uuid.uuid4(),
+        company_id=company.id,
+        location_id=location.id,
+        supplier_id=supplier.id,
+        usuario_id=usuario_id,
+        estado=estado,
+        fecha=fecha or date.today(),
+    )
+    session.add(order)
+    await session.flush()
+    return order
+
+
+async def make_purchase_item(
+    session: AsyncSession,
+    purchase_order: PurchaseOrder,
+    ingredient: Ingredient,
+    *,
+    cantidad_pedida: Decimal = Decimal("10"),
+    costo_unitario_estimado: Decimal = Decimal("500"),
+) -> PurchaseItem:
+    item = PurchaseItem(
+        id=uuid.uuid4(),
+        purchase_order_id=purchase_order.id,
+        ingredient_id=ingredient.id,
+        cantidad_pedida=cantidad_pedida,
+        costo_unitario_estimado=costo_unitario_estimado,
     )
     session.add(item)
     await session.flush()
