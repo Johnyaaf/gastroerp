@@ -1,6 +1,8 @@
 # GastroERP — Módulo 05: Frontend de Compras / Proveedores (Especificación)
 
-**Versión:** 1.0 — CASI CODE-READY, con puntos VERIFICAR explícitos
+**Versión:** 1.1 — CODE-READY. Corrige un resumen previo incorrecto sobre
+3 contratos (progreso de orden, resolución de nombres, herencia de
+local/proveedor) con evidencia real de código.
 **Depende de:** `12_MODULE_05_SPEC.md` v1.2 (backend, cerrado, 3
 incrementos), `05_FRONTEND_MODULE_01_SPEC.md` / `11_FRONTEND_MODULE_04_SPEC.md`
 (reutilización de infraestructura administrativa).
@@ -50,12 +52,12 @@ complejas que un CRUD simple): mismo patrón de página completa con tabs
 o secciones ya usado para `RecetasPage`/`ProductoFormPage`, no un
 `Drawer` angosto — no entran cómodas ahí.
 
-**Nuevo, necesario:** `IngredientLookup` (mapa id→nombre de
-ingredientes, mismo rol que `CatalogContext` cumple para productos en el
-modo POS) — **VERIFICAR:** confirmar que `purchases`/`purchase_receipt_items`
-no traen el nombre del ingrediente resuelto (mismo patrón de no
-desnormalización ya confirmado en todos los módulos anteriores, pero no
-verificado puntualmente para estas dos tablas).
+**Nuevo, necesario — confirmado, no opcional (§M):** `IngredientLookup`
+(mapa id→nombre de ingredientes) y `SupplierLookup` (mapa id→nombre de
+proveedores, construido igual a partir de `GET /suppliers`) — ninguna
+respuesta de este módulo resuelve nombres, confirmado con evidencia real
+de código. Nombres de local se resuelven con `LocationContext` ya
+existente.
 
 ---
 
@@ -74,14 +76,16 @@ mismo dígito verificador ya usado en el resto del sistema),
   (ingrediente, cantidad pedida, costo unitario estimado) — editable
   solo mientras `estado = borrador`. Botones "Enviar" (`borrador →
   enviada`) y "Cancelar" (solo desde `borrador`/`enviada`).
-- **Seguimiento pedido vs. recibido, VERIFICAR:** no tengo confirmado si
-  `GET /purchase-orders/{id}` devuelve, por cada `purchase_item`, la
-  cantidad ya recibida acumulada (necesario para mostrar "Pedido: 20kg —
-  Recibido: 12kg — Pendiente: 8kg"). Si no viene en la respuesta, el
-  frontend tendría que calcularlo cruzando contra
-  `GET /purchases?purchase_order_id=X` y sumando `cantidad_recibida` por
-  ingrediente — funcionalmente posible, pero hay que confirmar cuál de
-  los dos caminos corresponde antes de programar.
+- **Seguimiento pedido vs. recibido — CORREGIDO con evidencia real de
+  código (§M), revierte una confirmación anterior que resultó
+  incorrecta:** `GET /purchase-orders/{id}` **NO** trae cantidades
+  recibidas por ítem — `PurchaseItemResponse` solo expone
+  `cantidad_pedida`/`costo_unitario_estimado`. El frontend **debe
+  calcular el progreso cruzando `GET /purchases?purchase_order_id=X`**,
+  sumando `cantidad_recibida` de los `purchase_receipt_items` de cada
+  recepción vinculada, agrupado por `ingredient_id`, para mostrar
+  "Pedido: 20kg — Recibido: 12kg — Pendiente: 8kg". No es opcional: sin
+  este cálculo, la pantalla de detalle de orden no cumple su propósito.
 - Desde una orden `enviada`/`recibida_parcial`: botón **"Recibir"** que
   navega a Recepciones (F.3) con la orden pre-seleccionada.
 
@@ -121,9 +125,11 @@ mostrado directo). Casos nuevos:
   `recibida_parcial`, mismo criterio que ya aplicamos al selector de
   receta por variante en el Módulo 04).
 - 422 al recibir con local/proveedor distinto al de la orden vinculada —
-  no debería ocurrir desde la UI si el formulario hereda esos campos de
-  la orden elegida (no editables en ese caso), pero confirmar ese
-  comportamiento al implementar.
+  **no debería ocurrir nunca desde la UI**, porque el formulario
+  autocompleta esos dos campos del lado del cliente al elegir la orden
+  (§E, confirmado que el backend NO los hereda solo — el frontend es
+  quien debe copiarlos y bloquearlos como solo lectura mientras haya una
+  orden seleccionada).
 - 422 al devolver más de lo disponible neto — mostrar el saldo
   disponible real, no dejar que el usuario adivine cuánto puede devolver.
 - Ninguna operación de este módulo es optimista (dinero e inventario
@@ -182,18 +188,40 @@ válidos, flujo de devolución con validación de saldo.
 
 ---
 
-## M. Verificación técnica pendiente (antes de Code-Ready total)
+## M. Verificación técnica — CERRADA con evidencia real de código
+(archivo + línea), que corrige un resumen previo equivocado
 
-1. ¿`GET /purchase-orders/{id}` incluye cantidades recibidas acumuladas
-   por ítem, o hay que calcularlas cruzando con `GET /purchases`?
-2. ¿`purchase_receipt_items`/`purchase_items` traen nombre de
-   ingrediente resuelto, o solo `ingredient_id` (patrón esperado, no
-   confirmado puntualmente)?
-3. Al crear una recepción con `purchase_order_id`, ¿el body acepta/
-   requiere `location_id`/`supplier_id` explícitos, o los hereda
-   automáticamente de la orden (evitando que el frontend pueda mandar
-   algo inconsistente)?
+**1. `GET /purchase-orders/{id}` NO trae progreso de recepción.**
+`PurchaseItemResponse` solo expone `cantidad_pedida`/
+`costo_unitario_estimado` — ningún campo de cantidad recibida acumulada.
+El cálculo existe internamente (`_recalculate_purchase_order_state`)
+pero solo decide el `estado` agregado de la orden, nunca se expone por
+ítem. **El frontend debe calcular el progreso por ingrediente cruzando
+`GET /purchases?purchase_order_id=X` y sumando `cantidad_recibida` de
+`purchase_receipt_items` agrupado por `ingredient_id`** — era la
+alternativa "más compleja" que dejé anotada en F.2, ahora confirmada
+como la única vía real.
 
-**CODE-READY: casi.** Estos 3 puntos son de verificación rápida, no
-decisiones de negocio — un solo prompt de verificación a Codex los
-cierra, mismo patrón ya usado en el Módulo 03.
+**2. Ninguna respuesta de este módulo resuelve nombres — ni ingrediente,
+ni proveedor, ni local.** `PurchaseReceiptItemResponse`/`PurchaseResponse`
+exponen `ingredient_id`/`supplier_id`/`location_id` crudos, sin ningún
+`JOIN` de serialización. El frontend necesita **tres mapas de
+resolución**, no solo el `IngredientLookup` ya previsto: también
+`SupplierLookup` (nuevo, construido igual que `IngredientLookup` a
+partir de `GET /suppliers`) y reutilizar `LocationContext` ya existente
+para nombres de local.
+
+**3. `location_id`/`supplier_id` son obligatorios en el body de
+`POST /purchases` SIEMPRE — nunca se heredan automáticamente, ni
+siquiera con `purchase_order_id` presente.** El backend solo valida que
+coincidan con los de la orden vinculada (rechaza si no coinciden), pero
+exige que el cliente los mande explícitos en cada request. **El
+formulario de "Recibir" (F.2/F.3), al elegir una orden, debe
+autocompletar estos dos campos del lado del cliente** (tomándolos de los
+datos ya cargados de esa orden) y dejarlos de solo lectura mientras haya
+una orden seleccionada — el usuario nunca debería poder escribir un
+valor que sabe que va a fallar, aunque técnicamente el campo exista en
+el body.
+
+**CODE-READY: SÍ**, con estas tres correcciones ya incorporadas al
+documento (ver F.2/F.3/E actualizados abajo).
