@@ -1,9 +1,11 @@
 # GastroERP — Módulo 05: Compras / Proveedores (Backend)
 
-**Versión:** 1.0 — CODE-READY
+**Versión:** 1.1 — Incremento 1 cerrado
 **Depende de:** `AUDITORIA_MODULO_05_COMPRAS.md` (D1-D4 cerradas),
 `10_MODULE_04_SPEC.md` v1.7 (Recetas/Inventario, cerrado).
-**No autoriza desarrollo todavía.**
+**Incremento 1 autorizado y cerrado** (`suppliers` + `purchase_orders`/
+`purchase_items`, 97 tests, commit `afa119a`). Incrementos 2-3 pendientes
+de autorización.
 
 ---
 
@@ -214,7 +216,7 @@ sincronización a ADMIN de empresas existentes, regla ya establecida).
 
 1. `suppliers` (CRUD estándar) + `purchase_orders`/`purchase_items`
    (CRUD + estados `borrador`/`enviada`/`cancelada` — sin recepción
-   todavía).
+   todavía). ✅ Cerrado (commit `afa119a`, 97 tests).
 2. `purchases`/`purchase_receipt_items`: recepción real (con y sin
    orden previa), activación de `COMPRA` + recálculo de CPP, transición
    automática a `recibida_parcial`/`recibida_completa`.
