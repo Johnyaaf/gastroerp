@@ -385,3 +385,16 @@ export interface OrderDetailResponse extends OrderResponse {
   items: OrderItemResponse[];
   payments: PaymentResponse[];
 }
+
+/** `GET/POST/PATCH /suppliers` (12_MODULE_05_SPEC.md v1.2 §D; Módulo 05
+ * frontend Bloque 1). `rut` usa el mismo dígito verificador módulo 11 que
+ * `CompanyResponse.rut` — sin `UNIQUE` a propósito, no está especificado
+ * (ver informe de entrega del backend, Incremento 1). */
+export interface SupplierResponse {
+  id: string;
+  company_id: string;
+  nombre: string;
+  rut: string;
+  condiciones_pago: string | null;
+  activo: boolean;
+}

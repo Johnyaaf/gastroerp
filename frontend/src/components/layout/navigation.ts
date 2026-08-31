@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Store,
   Tags,
+  Truck,
   Users,
   Wallet,
   Wheat,
@@ -79,6 +80,10 @@ export const NAV_ITEMS: NavItem[] = [
   // (ADMIN/GERENTE/BODEGA únicamente, backend ya cerrado).
   { label: 'Movimientos de inventario', to: '/movimientos-inventario', icon: ArrowLeftRight, permission: 'inventory.view' },
   { label: 'Unidades de medida', to: '/unidades-de-medida', icon: Ruler, permission: 'units_of_measure.view' },
+  // 12_MODULE_05_SPEC.md / 13_FRONTEND_MODULE_05_SPEC.md §D (Bloque 1):
+  // panel administrativo, junto a Ingredientes/Recetas/Cajas — no en el
+  // modo POS, mismo criterio ya aplicado a todo el Módulo 04.
+  { label: 'Proveedores', to: '/proveedores', icon: Truck, permission: 'suppliers.view' },
   { label: 'Categorías', to: '/categorias', icon: Tags, permission: 'categories.view' },
   { label: 'Estaciones de cocina', to: '/estaciones', icon: ChefHat, permission: 'kitchen_stations.view' },
   { label: 'Medios de pago', to: '/medios-de-pago', icon: Wallet, permission: 'payment_methods.view' },

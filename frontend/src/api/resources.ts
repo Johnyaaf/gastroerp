@@ -37,6 +37,7 @@ import type {
   ProductVariantResponse,
   RecipeResponse,
   RoleResponse,
+  SupplierResponse,
   TableResponse,
   UnitOfMeasureResponse,
   UserResponse,
@@ -839,3 +840,38 @@ export const voidPayment = (
  * orders.total`, nunca calculado/anticipado en el cliente. */
 export const closeOrder = (orderId: string): Promise<OrderDetailResponse> =>
   apiRequest(`/orders/${orderId}/close`, { method: 'POST' })
+
+// --------------------------------------------------------------------------
+// Proveedores (12_MODULE_05_SPEC.md v1.2 §D, §H — Módulo 05 frontend
+// Bloque 1). Company-scoped, CRUD estándar — mismo patrón que
+// listIngredients/createIngredient/etc.
+// --------------------------------------------------------------------------
+
+export const listSuppliers = (params?: ListParams): Promise<Page<SupplierResponse>> =>
+  apiRequest(withQuery('/suppliers', params))
+
+export interface CreateSupplierPayload {
+  nombre: string
+  rut: string
+  condiciones_pago?: string | null
+}
+
+export interface UpdateSupplierPayload {
+  nombre?: string
+  rut?: string
+  condiciones_pago?: string | null
+}
+
+export const createSupplier = (payload: CreateSupplierPayload): Promise<SupplierResponse> =>
+  apiRequest('/suppliers', { method: 'POST', body: payload })
+
+export const updateSupplier = (
+  id: string,
+  payload: UpdateSupplierPayload,
+): Promise<SupplierResponse> => apiRequest(`/suppliers/${id}`, { method: 'PATCH', body: payload })
+
+export const deactivateSupplier = (id: string): Promise<SupplierResponse> =>
+  apiRequest(`/suppliers/${id}/deactivate`, { method: 'POST' })
+
+export const activateSupplier = (id: string): Promise<SupplierResponse> =>
+  apiRequest(`/suppliers/${id}/activate`, { method: 'POST' })

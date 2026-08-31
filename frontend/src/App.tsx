@@ -26,6 +26,7 @@ import { UnidadesDeMedidaPage } from '@/pages/UnidadesDeMedidaPage'
 import { IngredientesPage } from '@/pages/IngredientesPage'
 import { RecetasPage } from '@/pages/RecetasPage'
 import { MovimientosInventarioPage } from '@/pages/MovimientosInventarioPage'
+import { ProveedoresPage } from '@/pages/ProveedoresPage'
 import { PosLayout } from '@/pages/pos/PosLayout'
 import { MesasPosPage } from '@/pages/pos/MesasPosPage'
 import { OrdenPosPage } from '@/pages/pos/OrdenPosPage'
@@ -219,6 +220,14 @@ export default function App() {
               element={
                 <PermissionRoute permission="inventory.view">
                   <MovimientosInventarioPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="proveedores"
+              element={
+                <PermissionRoute permission="suppliers.view">
+                  <ProveedoresPage />
                 </PermissionRoute>
               }
             />
