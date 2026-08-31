@@ -398,3 +398,71 @@ export interface SupplierResponse {
   condiciones_pago: string | null;
   activo: boolean;
 }
+
+/** `GET /purchase-orders` (12_MODULE_05_SPEC.md v1.2 §D; verificado contra
+ * el OpenAPI real, Módulo 05 frontend Bloque 2): NUNCA trae cantidad
+ * recibida acumulada — solo lo pedido/estimado. El progreso pedido vs.
+ * recibido se calcula en el cliente cruzando `PurchaseResponse`/
+ * `PurchaseReceiptItemResponse` (§13_FRONTEND_MODULE_05_SPEC.md §M punto 1,
+ * ver `src/lib/purchaseOrderProgress.ts`). */
+export interface PurchaseItemResponse {
+  id: string;
+  purchase_order_id: string;
+  ingredient_id: string;
+  cantidad_pedida: string;
+  costo_unitario_estimado: string;
+}
+
+export interface PurchaseOrderResponse {
+  id: string;
+  company_id: string;
+  location_id: string;
+  supplier_id: string;
+  usuario_id: string;
+  estado: string;
+  fecha: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Solo `GET /purchase-orders/{id}` devuelve esta forma (con `items[]`
+ * anidados) — `GET /purchase-orders` (listado) devuelve
+ * `PurchaseOrderResponse` liviano, sin items (verificado contra el OpenAPI
+ * real). */
+export interface PurchaseOrderDetailResponse extends PurchaseOrderResponse {
+  items: PurchaseItemResponse[];
+}
+
+/** `GET /purchases`/`GET /purchases/{id}` (12_MODULE_05_SPEC.md v1.2 §D;
+ * verificado contra el OpenAPI real, Bloque 2). `ingredient_id` crudo, sin
+ * nombre resuelto — igual que el resto del módulo (§M punto 2). */
+export interface PurchaseReceiptItemResponse {
+  id: string;
+  purchase_id: string;
+  ingredient_id: string;
+  cantidad_recibida: string;
+  costo_unitario_real: string;
+  cantidad_devuelta: string;
+}
+
+export interface PurchaseResponse {
+  id: string;
+  purchase_order_id: string | null;
+  company_id: string;
+  location_id: string;
+  supplier_id: string;
+  usuario_id: string;
+  fecha: string;
+  numero_documento: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Solo `GET /purchases/{id}` devuelve esta forma (con `items[]`
+ * anidados) — `GET /purchases` (listado) devuelve `PurchaseResponse`
+ * liviano, sin items (verificado contra el OpenAPI real: es la razón por
+ * la que el progreso pedido/recibido necesita un fetch por cada `purchase`
+ * vinculada a la orden, no alcanza con el listado). */
+export interface PurchaseDetailResponse extends PurchaseResponse {
+  items: PurchaseReceiptItemResponse[];
+}

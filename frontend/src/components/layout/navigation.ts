@@ -5,6 +5,7 @@ import {
   BookOpen,
   Building2,
   ChefHat,
+  ClipboardList,
   CreditCard,
   History,
   LayoutDashboard,
@@ -84,6 +85,15 @@ export const NAV_ITEMS: NavItem[] = [
   // panel administrativo, junto a Ingredientes/Recetas/Cajas — no en el
   // modo POS, mismo criterio ya aplicado a todo el Módulo 04.
   { label: 'Proveedores', to: '/proveedores', icon: Truck, permission: 'suppliers.view' },
+  // Bloque 2: seguimiento pedido vs. recibido (§F.2) — sin ítem propio para
+  // "Recepciones" todavía, esa pantalla real es Bloque 3 (ver
+  // RecepcionesPage.tsx, placeholder de ruta sin entrada de navegación).
+  {
+    label: 'Órdenes de compra',
+    to: '/ordenes-compra',
+    icon: ClipboardList,
+    permission: 'purchase_orders.view',
+  },
   { label: 'Categorías', to: '/categorias', icon: Tags, permission: 'categories.view' },
   { label: 'Estaciones de cocina', to: '/estaciones', icon: ChefHat, permission: 'kitchen_stations.view' },
   { label: 'Medios de pago', to: '/medios-de-pago', icon: Wallet, permission: 'payment_methods.view' },

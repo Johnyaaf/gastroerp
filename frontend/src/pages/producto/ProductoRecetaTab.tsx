@@ -1,9 +1,10 @@
 import { useMemo, useState } from 'react'
 import { PermissionGuard } from '@/auth/PermissionGuard'
 import { ApiError } from '@/api/client'
-import { listIngredients, listRecipes, listUnitsOfMeasure, updateProduct } from '@/api/resources'
+import { listRecipes, listUnitsOfMeasure, updateProduct } from '@/api/resources'
 import type { ProductResponse, RecipeResponse } from '@/api/types'
 import { useApiResource } from '@/hooks/useApiResource'
+import { useIngredientLookup } from '@/hooks/useIngredientLookup'
 import { useToast } from '@/components/ui/Toast'
 import { Button } from '@/components/ui/Button'
 import { Card, CardBody } from '@/components/ui/Card'
@@ -41,11 +42,7 @@ export function ProductoRecetaTab({
   const vigenteRecipe = recipeResource.data?.items[0] ?? null
   const hasVigenteRecipe = vigenteRecipe !== null
 
-  const ingredientsResource = useApiResource(() => listIngredients({ limit: 200 }), true)
-  const ingredientNameById = useMemo(
-    () => new Map((ingredientsResource.data?.items ?? []).map((i) => [i.id, i.nombre])),
-    [ingredientsResource.data],
-  )
+  const { ingredientNameById } = useIngredientLookup()
   const unitsResource = useApiResource(() => listUnitsOfMeasure({ limit: 200 }), true)
   const unitNameById = useMemo(
     () => new Map((unitsResource.data?.items ?? []).map((u) => [u.id, u.nombre])),

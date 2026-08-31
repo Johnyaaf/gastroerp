@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ApiError } from '@/api/client'
-import { listIngredientStocks, listIngredients, listInventoryMovements } from '@/api/resources'
+import { listIngredientStocks, listInventoryMovements } from '@/api/resources'
 import type { InventoryMovementResponse } from '@/api/types'
 import { useActiveLocation } from '@/location/LocationContext'
 import { useApiResource } from '@/hooks/useApiResource'
+import { useIngredientLookup } from '@/hooks/useIngredientLookup'
 import { toLimitOffset } from '@/lib/pagination'
 import { formatDateTime } from '@/lib/datetime'
 import { Button } from '@/components/ui/Button'
@@ -46,9 +47,7 @@ export function MovimientosInventarioPage() {
   const { locations } = useActiveLocation()
   const locationNameById = useMemo(() => new Map(locations.map((l) => [l.id, l.nombre])), [locations])
 
-  const ingredientsResource = useApiResource(() => listIngredients({ limit: 200 }), true)
-  const ingredients = useMemo(() => ingredientsResource.data?.items ?? [], [ingredientsResource.data])
-  const ingredientNameById = useMemo(() => new Map(ingredients.map((i) => [i.id, i.nombre])), [ingredients])
+  const { ingredients, ingredientNameById } = useIngredientLookup()
 
   const [ingredientFilter, setIngredientFilter] = useState('')
   const [locationFilter, setLocationFilter] = useState('')

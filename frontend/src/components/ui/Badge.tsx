@@ -139,3 +139,37 @@ export function CashSessionStatusBadge({ estado }: { estado: string }) {
 export function RecipeStatusBadge({ vigente }: { vigente: boolean }) {
   return <Badge tone={vigente ? 'success' : 'neutral'}>{vigente ? 'Vigente' : 'Histórica'}</Badge>
 }
+
+// purchase_orders.estado (Módulo 05, 12_MODULE_05_SPEC.md §D — 5 valores
+// exactos, sin agregar ninguno más; 13_FRONTEND_MODULE_05_SPEC.md §F.2,
+// §G, Bloque 2): borrador gris, enviada azul, recibida_parcial ámbar,
+// recibida_completa verde, cancelada rojo + tachado — mismo criterio de
+// tachado ya usado en OrderItemStatusBadge para "cancelado".
+const PURCHASE_ORDER_STATE_LABELS: Record<string, string> = {
+  borrador: 'Borrador',
+  enviada: 'Enviada',
+  recibida_parcial: 'Recibida parcial',
+  recibida_completa: 'Recibida completa',
+  cancelada: 'Cancelada',
+}
+
+const PURCHASE_ORDER_STATE_TONES: Record<string, Tone> = {
+  borrador: 'neutral',
+  enviada: 'info',
+  recibida_parcial: 'warning',
+  recibida_completa: 'success',
+  cancelada: 'danger',
+}
+
+/** Valor desconocido (no en el enum real) se muestra crudo en gris en vez
+ * de romper la pantalla — no debería ocurrir nunca en la práctica, mismo
+ * criterio que `OrderServiceStatusBadge`. */
+export function PurchaseOrderStatusBadge({ estado }: { estado: string }) {
+  const label = PURCHASE_ORDER_STATE_LABELS[estado]
+  if (!label) return <Badge tone="neutral">{estado}</Badge>
+  return (
+    <Badge tone={PURCHASE_ORDER_STATE_TONES[estado] ?? 'neutral'}>
+      <span className={estado === 'cancelada' ? 'line-through' : undefined}>{label}</span>
+    </Badge>
+  )
+}

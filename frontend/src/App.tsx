@@ -27,6 +27,9 @@ import { IngredientesPage } from '@/pages/IngredientesPage'
 import { RecetasPage } from '@/pages/RecetasPage'
 import { MovimientosInventarioPage } from '@/pages/MovimientosInventarioPage'
 import { ProveedoresPage } from '@/pages/ProveedoresPage'
+import { OrdenesCompraPage } from '@/pages/OrdenesCompraPage'
+import { OrdenCompraFormPage } from '@/pages/OrdenCompraFormPage'
+import { RecepcionesPage } from '@/pages/RecepcionesPage'
 import { PosLayout } from '@/pages/pos/PosLayout'
 import { MesasPosPage } from '@/pages/pos/MesasPosPage'
 import { OrdenPosPage } from '@/pages/pos/OrdenPosPage'
@@ -228,6 +231,43 @@ export default function App() {
               element={
                 <PermissionRoute permission="suppliers.view">
                   <ProveedoresPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="ordenes-compra"
+              element={
+                <PermissionRoute permission="purchase_orders.view">
+                  <OrdenesCompraPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="ordenes-compra/nueva"
+              element={
+                <PermissionRoute permission="purchase_orders.manage">
+                  <OrdenCompraFormPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="ordenes-compra/:orderId"
+              element={
+                <PermissionRoute permission="purchase_orders.view">
+                  <OrdenCompraFormPage />
+                </PermissionRoute>
+              }
+            />
+            {/* Placeholder de ruta (13_FRONTEND_MODULE_05_SPEC.md §F.3,
+                Bloque 3 -- ver docstring de RecepcionesPage.tsx): solo
+                existe para que el botón "Recibir" de OrdenCompraFormPage
+                tenga a dónde navegar. Sin ítem de navegación propio
+                todavía -- se agrega cuando la pantalla real se construya. */}
+            <Route
+              path="recepciones"
+              element={
+                <PermissionRoute permission="purchases.view">
+                  <RecepcionesPage />
                 </PermissionRoute>
               }
             />

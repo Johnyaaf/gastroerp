@@ -35,6 +35,10 @@ import type {
   ProductModifierResponse,
   ProductResponse,
   ProductVariantResponse,
+  PurchaseDetailResponse,
+  PurchaseOrderDetailResponse,
+  PurchaseOrderResponse,
+  PurchaseResponse,
   RecipeResponse,
   RoleResponse,
   SupplierResponse,
@@ -875,3 +879,85 @@ export const deactivateSupplier = (id: string): Promise<SupplierResponse> =>
 
 export const activateSupplier = (id: string): Promise<SupplierResponse> =>
   apiRequest(`/suppliers/${id}/activate`, { method: 'POST' })
+
+// --------------------------------------------------------------------------
+// Órdenes de compra (12_MODULE_05_SPEC.md v1.2 §D, §E, §H — Módulo 05
+// frontend Bloque 2). Location-scoped, mismo patrón de detalle con ítems
+// anidados que orders/recipes. `PATCH` solo funciona en `borrador`
+// (el backend rechaza 409 fuera de ese estado, verificado contra el
+// OpenAPI real — bloquea TODO el body, no solo `items`).
+// --------------------------------------------------------------------------
+
+export interface ListPurchaseOrdersParams extends ListParams {
+  location_id?: string
+  estado?: string
+}
+
+export const listPurchaseOrders = (
+  params?: ListPurchaseOrdersParams,
+): Promise<Page<PurchaseOrderResponse>> => apiRequest(withQuery('/purchase-orders', params))
+
+export const getPurchaseOrder = (id: string): Promise<PurchaseOrderDetailResponse> =>
+  apiRequest(`/purchase-orders/${id}`)
+
+export interface PurchaseItemInputPayload {
+  ingredient_id: string
+  cantidad_pedida: string
+  costo_unitario_estimado: string
+}
+
+export interface CreatePurchaseOrderPayload {
+  location_id: string
+  supplier_id: string
+  fecha: string
+  items?: PurchaseItemInputPayload[]
+}
+
+export const createPurchaseOrder = (
+  payload: CreatePurchaseOrderPayload,
+): Promise<PurchaseOrderDetailResponse> =>
+  apiRequest('/purchase-orders', { method: 'POST', body: payload })
+
+export interface UpdatePurchaseOrderPayload {
+  supplier_id?: string
+  fecha?: string
+  /** Reemplazo COMPLETO del set de `purchase_items` si viene (incluso
+   * `[]` para vaciar la orden) — omitido = no tocar los ítems actuales. */
+  items?: PurchaseItemInputPayload[]
+}
+
+export const updatePurchaseOrder = (
+  id: string,
+  payload: UpdatePurchaseOrderPayload,
+): Promise<PurchaseOrderDetailResponse> =>
+  apiRequest(`/purchase-orders/${id}`, { method: 'PATCH', body: payload })
+
+/** `borrador -> enviada`. */
+export const sendPurchaseOrder = (id: string): Promise<PurchaseOrderDetailResponse> =>
+  apiRequest(`/purchase-orders/${id}/send`, { method: 'POST' })
+
+/** Solo desde `borrador`/`enviada` (§E, ya cerrado). */
+export const cancelPurchaseOrder = (id: string): Promise<PurchaseOrderDetailResponse> =>
+  apiRequest(`/purchase-orders/${id}/cancel`, { method: 'POST' })
+
+// --------------------------------------------------------------------------
+// Recepciones (12_MODULE_05_SPEC.md v1.2 §D, §H). Solo lectura acá —
+// necesarias para el cruce de progreso pedido/recibido de la orden (§M
+// punto 1); el alta y la devolución son del Bloque 3, todavía no existen.
+// --------------------------------------------------------------------------
+
+export interface ListPurchasesParams extends ListParams {
+  location_id?: string
+  supplier_id?: string
+  purchase_order_id?: string
+}
+
+export const listPurchases = (params?: ListPurchasesParams): Promise<Page<PurchaseResponse>> =>
+  apiRequest(withQuery('/purchases', params))
+
+/** `GET /purchases` (listado) NO trae `items[]` — verificado contra el
+ * OpenAPI real (§M punto 1 del frontend spec): hay que pedir el detalle de
+ * CADA `purchase` vinculada a una orden para sumar `cantidad_recibida` por
+ * ingrediente, no alcanza con el listado. */
+export const getPurchase = (id: string): Promise<PurchaseDetailResponse> =>
+  apiRequest(`/purchases/${id}`)

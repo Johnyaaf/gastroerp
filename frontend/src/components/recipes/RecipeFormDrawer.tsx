@@ -1,8 +1,9 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { ApiError } from '@/api/client'
-import { createRecipe, listIngredients, listUnitsOfMeasure, updateRecipe, type RecipeItemPayload } from '@/api/resources'
+import { createRecipe, listUnitsOfMeasure, updateRecipe, type RecipeItemPayload } from '@/api/resources'
 import type { RecipeResponse } from '@/api/types'
 import { useApiResource } from '@/hooks/useApiResource'
+import { useIngredientLookup } from '@/hooks/useIngredientLookup'
 import { useToast } from '@/components/ui/Toast'
 import { Button } from '@/components/ui/Button'
 import { Input } from '@/components/ui/Input'
@@ -154,8 +155,7 @@ export function RecipeFormDrawer({
 }: RecipeFormDrawerProps) {
   const toast = useToast()
 
-  const ingredientsResource = useApiResource(() => listIngredients({ limit: 200 }), true)
-  const ingredients = useMemo(() => ingredientsResource.data?.items ?? [], [ingredientsResource.data])
+  const { ingredients } = useIngredientLookup()
 
   const unitsResource = useApiResource(() => listUnitsOfMeasure({ limit: 200 }), true)
   const units = useMemo(() => unitsResource.data?.items ?? [], [unitsResource.data])
