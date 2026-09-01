@@ -6,8 +6,13 @@ Modelos ORM de Order, OrderItem, OrderItemModifier y OrderDailyCounter —
 10_MODULE_04_SPEC.md §D, Incremento 2 — la FK real se agregó ahora que esa
 tabla existe), mismo patrón ya usado en `product_variants.recipe_id`.
 Siempre queda `NULL` en este módulo (decisión de la auditoría §3/§10) — es
-`send_to_kitchen` (Incremento 3) quien la fija al costo histórico de la
-receta vigente en el momento de enviar el ítem a comanda.
+`send_to_kitchen` (Módulo 04, Incremento 3) quien la fija a la receta
+vigente resuelta en el momento de enviar el ítem a comanda.
+
+`order_items.costo_receta_historico` (14_MODULE_06_SPEC.md §D, Módulo 06
+Incremento 1) es el snapshot fijo del costo consumido — mismo momento y
+mismo `send_to_kitchen` que fija `recipe_id`, pero nunca se recalcula
+después (una compra nueva o una edición de receta posterior no lo altera).
 
 `order_item_modifiers.precio_adicional` se copia de `modifiers.precio_adicional`
 al agregar el modificador, nunca se recalcula desde el catálogo vigente —
@@ -99,10 +104,18 @@ class OrderItem(Base):
     cantidad: Mapped[Decimal] = mapped_column(Numeric(10, 2), nullable=False)
     precio_unitario: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     estado: Mapped[str] = mapped_column(String(20), nullable=False, default="nuevo")
-    # Costo histórico fijo de la receta usada (10_MODULE_04_SPEC.md §E.1).
-    # Siempre NULL en este módulo — lo fija send_to_kitchen (Incremento 3).
     recipe_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("recipes.id"), nullable=True, index=True
+    )
+    # Snapshot fijo del costo de receta consumido (14_MODULE_06_SPEC.md §D):
+    # SUM(cantidad × costo_unitario) de los inventory_movements
+    # VENTA_CONSUMO_RECETA generados por send_to_kitchen para este ítem,
+    # mismo principio de histórico fijo que precio_unitario. NULL si
+    # tiene_receta=false o no se generó ningún movimiento de consumo — nunca
+    # se recalcula después (una compra nueva o una edición de receta
+    # posterior no lo altera).
+    costo_receta_historico: Mapped[Decimal | None] = mapped_column(
+        Numeric(12, 4), nullable=True
     )
     cancellation_reason_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("cancellation_reasons.id"), nullable=True

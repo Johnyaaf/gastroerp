@@ -73,6 +73,15 @@ Módulo 05 (Compras/Proveedores):
   GERENTE los 7, BODEGA los 7 (dueño operativo natural del ciclo de
   compra, mismo criterio que Inventario), CAJERO/GARZÓN/COCINA ninguno, ni
   siquiera `.view` — mismo default restrictivo que `inventory.view`.
+
+Módulo 06 (Reportes):
+- Incremento 1 (14_MODULE_06_SPEC.md v1.0 §G): `reports.view.sales`,
+  `reports.view.profitability`, `reports.view.inventory` — sembrados ahora
+  aunque no exista todavía ningún endpoint `/reports` (Incrementos 2/3,
+  mismo criterio que Módulos 03/04/05). Preset ya cerrado en la spec: ADMIN
+  y GERENTE los 3, BODEGA solo `reports.view.inventory` (coherente con ser
+  dueño operativo del inventario, sin necesidad de ver rentabilidad
+  financiera), CAJERO/GARZÓN/COCINA ninguno.
 """
 
 from dataclasses import dataclass
@@ -269,6 +278,15 @@ PERMISSIONS_CATALOG: tuple[PermissionDef, ...] = (
         "purchasing.purchases",
         "Registrar una devolución a proveedor (acción sensible, revierte stock ya recibido)",
     ),
+    # --- Módulo 06, Incremento 1: reportes ----------------------------------
+    # 14_MODULE_06_SPEC.md §G: 3 códigos sembrados ahora aunque no exista
+    # todavía ningún endpoint de /reports (Incrementos 2/3, mismo criterio ya
+    # usado en Módulos 03/04/05). Preset ya cerrado en la spec.
+    PermissionDef("reports.view.sales", "reports.sales", "Ver reporte de ventas"),
+    PermissionDef(
+        "reports.view.profitability", "reports.profitability", "Ver reporte de rentabilidad y food cost"
+    ),
+    PermissionDef("reports.view.inventory", "reports.inventory", "Ver reporte de mermas de inventario"),
 )
 
 PERMISSION_CODES: frozenset[str] = frozenset(p.code for p in PERMISSIONS_CATALOG)
@@ -363,6 +381,18 @@ _PURCHASING_ALL_PERMISSIONS = (
     "purchases.return",
 )
 
+# Módulo 06 §G: los 3 códigos de reportes, para ADMIN y GERENTE (preset ya
+# cerrado en la spec). BODEGA solo `reports.view.inventory` (dueño operativo
+# del inventario, sin necesidad de ver rentabilidad financiera — ver
+# `_REPORTS_BODEGA_PERMISSIONS` abajo). CAJERO/GARZÓN/COCINA: ninguno.
+_REPORTS_ALL_PERMISSIONS = (
+    "reports.view.sales",
+    "reports.view.profitability",
+    "reports.view.inventory",
+)
+
+_REPORTS_BODEGA_PERMISSIONS = ("reports.view.inventory",)
+
 # Módulo 02 §G: los 7 códigos de orders/order_items, para ADMIN y GERENTE.
 _ORDERS_ALL_PERMISSIONS = (
     "orders.create",
@@ -446,6 +476,7 @@ ROLE_PERMISSION_PRESETS: dict[str, tuple[str, ...]] = {
         *_ORDERS_ALL_PERMISSIONS,
         *_CAJA_GERENTE_PERMISSIONS,
         *_PURCHASING_ALL_PERMISSIONS,
+        *_REPORTS_ALL_PERMISSIONS,
     ),
     "CAJERO": (
         *_OPERATIONAL_VIEW_PERMISSIONS,
@@ -462,5 +493,6 @@ ROLE_PERMISSION_PRESETS: dict[str, tuple[str, ...]] = {
         *_OPERATIONAL_VIEW_PERMISSIONS,
         *_INVENTORY_MANAGE_PERMISSIONS,
         *_PURCHASING_ALL_PERMISSIONS,
+        *_REPORTS_BODEGA_PERMISSIONS,
     ),
 }

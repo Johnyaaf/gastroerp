@@ -45,9 +45,9 @@ inventario — el incremento más delicado del proyecto, modifica código de
 Módulo 02 ya en producción):
 - `send_to_kitchen` (`nuevo -> recibido`) ahora consume inventario real si
   `products.tiene_receta = True`: resuelve la receta vigente, fija
-  `order_items.recipe_id` (costo histórico fijo, mismo principio que
-  `precio_unitario`), y por cada `recipe_item` con `es_descontable = True`
-  genera un `inventory_movements` tipo `VENTA_CONSUMO_RECETA`. La
+  `order_items.recipe_id`, y por cada `recipe_item` con
+  `es_descontable = True` genera un `inventory_movements` tipo
+  `VENTA_CONSUMO_RECETA`. La
   concurrencia de ESTA parte no la protege el `UPDATE ... WHERE estado =
   'nuevo'` de la transición (eso solo serializa dos intentos sobre el
   MISMO ítem) — dos order_items DISTINTOS que consumen el mismo
@@ -69,6 +69,17 @@ Módulo 02 ya en producción):
   `en_preparacion`/`listo`) — ver `domain/orders/transitions.py`: ahora
   coincide exactamente con "ya hubo consumo real", no con un tramo de
   cocina arbitrario.
+
+Incremento 1 del Módulo 06 (14_MODULE_06_SPEC.md §D): `send_to_kitchen`
+también fija `order_items.costo_receta_historico` (mismo principio de
+histórico fijo que `precio_unitario`) — se calcula en `_consume_recipe_for_item`
+como `SUM(cantidad × costo_unitario)` de los `inventory_movements` recién
+generados para ese ítem, sin ninguna consulta adicional (el dato ya está en
+memoria), y se aplica en `send_to_kitchen` DESPUÉS del `session.refresh(item)`
+que le sigue a `_consume_recipe_for_item` — asignarlo antes sería revertido
+por ese refresh, que descarta cambios en memoria no flusheados. `NULL` si
+`tiene_receta = False` o si ningún `recipe_item` era descontable (no se
+generó ningún movimiento).
 """
 
 import uuid
@@ -772,13 +783,19 @@ async def _get_or_create_ingredient_stock_locked(
 
 async def _consume_recipe_for_item(
     session: AsyncSession, actor: AuthContext, order: Order, item: OrderItem
-) -> None:
+) -> Decimal | None:
+    """Devuelve el costo histórico total consumido (SUM(cantidad ×
+    costo_unitario) de los movimientos recién generados, 14_MODULE_06_SPEC.md
+    §D) para que `send_to_kitchen` lo fije en `costo_receta_historico` sin
+    ninguna consulta adicional — el dato ya está en memoria acá. `None` si
+    ningún ítem de receta es descontable (no se generó ningún movimiento)."""
     recipe = await _resolve_recipe_for_item(session, item)
     item.recipe_id = recipe.id
 
     recipe_items_stmt = select(RecipeItem).where(RecipeItem.recipe_id == recipe.id)
     recipe_items = list((await session.execute(recipe_items_stmt)).scalars().all())
 
+    costo_total: Decimal | None = None
     for recipe_item in recipe_items:
         if not recipe_item.es_descontable:
             continue
@@ -807,7 +824,10 @@ async def _consume_recipe_for_item(
                 usuario_id=actor.user_id,
             )
         )
+        costo_total = (costo_total or Decimal("0")) + cantidad * stock.costo_promedio_ponderado
+
     await session.flush()
+    return costo_total
 
 
 async def _reverse_recipe_consumption_for_item(
@@ -888,8 +908,9 @@ async def send_to_kitchen(
     await session.refresh(item)
 
     if product is not None and product.tiene_receta:
-        await _consume_recipe_for_item(session, actor, order, item)
+        costo_receta_historico = await _consume_recipe_for_item(session, actor, order, item)
         await session.refresh(item)
+        item.costo_receta_historico = costo_receta_historico
 
     await _advance_order_to_en_preparacion_if_needed(session, order.id)
     await _recalculate_estado_servicio(session, order.id)

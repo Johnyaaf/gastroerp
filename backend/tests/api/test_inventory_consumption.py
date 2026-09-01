@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from gastroerp.domain.ingredients.models import IngredientStock
 from gastroerp.domain.inventory_movements.models import InventoryMovement
+from gastroerp.domain.orders.models import OrderItem
 from tests.conftest import (
     auth_header_for,
     get_cancellation_reason,
@@ -79,6 +80,11 @@ async def _get_ingredient_stock(db_session, ingredient_id, location_id) -> Ingre
 async def _movements_for_item(db_session, order_item_id) -> list[InventoryMovement]:
     stmt = select(InventoryMovement).where(InventoryMovement.order_item_id == order_item_id)
     return list((await db_session.execute(stmt)).scalars().all())
+
+
+async def _get_order_item(db_session, order_item_id) -> OrderItem:
+    stmt = select(OrderItem).where(OrderItem.id == order_item_id)
+    return (await db_session.execute(stmt)).scalar_one()
 
 
 # --------------------------------------------------------------------------
@@ -170,6 +176,10 @@ async def test_enviar_a_comanda_sin_receta_no_consume_nada(
     movements = await _movements_for_item(db_session, item_id)
     assert movements == []
 
+    item = await _get_order_item(db_session, item_id)
+    # Sin receta: NULL ("sin costo registrado"), nunca cero (14_MODULE_06_SPEC.md §F.3).
+    assert item.costo_receta_historico is None
+
 
 @pytest.mark.asyncio
 async def test_enviar_a_comanda_con_stock_insuficiente_no_bloquea(
@@ -251,6 +261,186 @@ async def test_enviar_a_comanda_con_tiene_receta_pero_sin_receta_vigente_es_rech
         f"/api/v1/orders/{order['id']}/items/{item_id}/send-to-kitchen", headers=headers
     )
     assert response.status_code == 422
+
+
+# --------------------------------------------------------------------------
+# Snapshot de costo histórico (14_MODULE_06_SPEC.md §D, Incremento 1 del
+# Módulo 06 — order_items.costo_receta_historico, fijado por send_to_kitchen).
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_enviar_a_comanda_con_receta_fija_costo_receta_historico(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    _, product, unit, ingredient, recipe, recipe_item = await _setup_recipe(
+        db_session, company, location, cantidad="2", merma_pct="0.10"
+    )
+    await make_ingredient_stock(
+        db_session, ingredient, location, costo_promedio_ponderado=Decimal("500")
+    )
+    admin, _ = await _admin(db_session, company, location)
+    headers = auth_header_for(admin)
+
+    order = await _create_order_with_item(client, headers, str(location.id), str(product.id))
+    item_id = order["items"][0]["id"]
+
+    response = await client.post(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/send-to-kitchen", headers=headers
+    )
+    assert response.status_code == 200
+
+    # cantidad consumida = 2 * order_item.cantidad(1) * (1 + 0.10) = 2.2;
+    # costo_unitario del movimiento = costo_promedio_ponderado = 500.
+    item = await _get_order_item(db_session, item_id)
+    assert item.costo_receta_historico == Decimal("1100")
+
+    movements = await _movements_for_item(db_session, item_id)
+    assert len(movements) == 1
+    assert item.costo_receta_historico == movements[0].cantidad * movements[0].costo_unitario
+
+
+@pytest.mark.asyncio
+async def test_costo_receta_historico_null_si_ningun_recipe_item_es_descontable(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """tiene_receta=True pero ningún ítem de la receta es descontable: no se
+    genera ningún inventory_movement, así que costo_receta_historico queda
+    NULL igual que si no tuviera receta (nunca 0 — "no se generó ningún
+    movimiento de consumo", §D)."""
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category, tiene_receta=True)
+    unit = await make_unit_of_measure(db_session, company)
+    ingredient = await make_ingredient(db_session, company, unit, nombre="Sal (al gusto)")
+    recipe = await make_recipe(db_session, product, rendimiento_porciones=1)
+    await make_recipe_item(
+        db_session, recipe, ingredient, unit, cantidad=Decimal("1"), es_descontable=False
+    )
+    admin, _ = await _admin(db_session, company, location)
+    headers = auth_header_for(admin)
+
+    order = await _create_order_with_item(client, headers, str(location.id), str(product.id))
+    item_id = order["items"][0]["id"]
+    response = await client.post(
+        f"/api/v1/orders/{order['id']}/items/{item_id}/send-to-kitchen", headers=headers
+    )
+    assert response.status_code == 200
+
+    movements = await _movements_for_item(db_session, item_id)
+    assert movements == []
+
+    item = await _get_order_item(db_session, item_id)
+    assert item.costo_receta_historico is None
+
+
+@pytest.mark.asyncio
+async def test_costo_receta_historico_no_se_recalcula_si_una_compra_nueva_cambia_el_cpp(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Mismo principio de histórico fijo que ya protege a precio_unitario
+    (§F.2): una compra nueva que actualiza costo_promedio_ponderado del
+    ingrediente NO altera el costo_receta_historico ya fijado en una venta
+    pasada."""
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    _, product, unit, ingredient, recipe, recipe_item = await _setup_recipe(
+        db_session, company, location, cantidad="2", merma_pct="0"
+    )
+    await make_ingredient_stock(
+        db_session, ingredient, location, costo_promedio_ponderado=Decimal("500")
+    )
+    admin, _ = await _admin(db_session, company, location)
+    headers = auth_header_for(admin)
+
+    order = await _create_order_with_item(client, headers, str(location.id), str(product.id))
+    item_id = order["items"][0]["id"]
+    await client.post(f"/api/v1/orders/{order['id']}/items/{item_id}/send-to-kitchen", headers=headers)
+
+    item = await _get_order_item(db_session, item_id)
+    assert item.costo_receta_historico == Decimal("1000")
+
+    # Simula una recepción de compra posterior que sube el CPP del
+    # ingrediente (mismo efecto que registrar una nueva `purchases`).
+    stock = await _get_ingredient_stock(db_session, ingredient.id, location.id)
+    stock.costo_promedio_ponderado = Decimal("900")
+    await db_session.flush()
+
+    item_after = await _get_order_item(db_session, item_id)
+    assert item_after.costo_receta_historico == Decimal("1000")
+
+
+@pytest.mark.asyncio
+async def test_costo_receta_historico_no_se_recalcula_si_se_edita_la_receta_despues(
+    client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """Mismo principio: editar la receta después de la venta (vía
+    PATCH /recipes/{id}, que versiona — nunca muta la versión ya usada, ver
+    `test_versionado_receta_no_cambia_costo_de_venta_historica`) no altera
+    el costo_receta_historico ya fijado en esa venta."""
+    company = await make_company(db_session)
+    location = await make_location(db_session, company)
+    category = await make_category(db_session, company)
+    product = await make_product(db_session, company, category, tiene_receta=True)
+    unit = await make_unit_of_measure(db_session, company)
+    ingredient = await make_ingredient(db_session, company, unit, nombre="Harina")
+    await make_ingredient_stock(
+        db_session, ingredient, location, costo_promedio_ponderado=Decimal("500")
+    )
+    admin, _ = await _admin(db_session, company, location)
+    headers = auth_header_for(admin)
+
+    create_response = await client.post(
+        "/api/v1/recipes",
+        json={
+            "product_id": str(product.id),
+            "rendimiento_porciones": 1,
+            "items": [
+                {
+                    "ingredient_id": str(ingredient.id),
+                    "cantidad": "2",
+                    "unit_of_measure_id": str(unit.id),
+                    "merma_pct": "0",
+                }
+            ],
+        },
+        headers=headers,
+    )
+    assert create_response.status_code == 201
+    recipe_id = create_response.json()["id"]
+
+    order = await _create_order_with_item(client, headers, str(location.id), str(product.id))
+    item_id = order["items"][0]["id"]
+    await client.post(f"/api/v1/orders/{order['id']}/items/{item_id}/send-to-kitchen", headers=headers)
+
+    item = await _get_order_item(db_session, item_id)
+    assert item.costo_receta_historico == Decimal("1000")
+
+    # "Editar" la receta: PATCH crea la v2, la v1 ya usada en la venta queda
+    # con vigente_hasta seteado — nunca se muta en el lugar.
+    update_response = await client.patch(
+        f"/api/v1/recipes/{recipe_id}",
+        json={
+            "rendimiento_porciones": 1,
+            "items": [
+                {
+                    "ingredient_id": str(ingredient.id),
+                    "cantidad": "50",
+                    "unit_of_measure_id": str(unit.id),
+                    "merma_pct": "0",
+                }
+            ],
+        },
+        headers=headers,
+    )
+    assert update_response.status_code == 200
+    assert update_response.json()["version"] == 2
+
+    item_after = await _get_order_item(db_session, item_id)
+    assert item_after.costo_receta_historico == Decimal("1000")
 
 
 # --------------------------------------------------------------------------
