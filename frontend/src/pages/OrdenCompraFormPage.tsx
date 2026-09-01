@@ -288,7 +288,7 @@ export function OrdenCompraFormPage() {
 
   function handleReceive() {
     if (!order) return
-    navigate('/recepciones', { state: { purchaseOrderId: order.id } })
+    navigate('/recepciones/nueva', { state: { purchaseOrderId: order.id } })
   }
 
   const orderLocationName = order

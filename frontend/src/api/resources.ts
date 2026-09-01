@@ -38,6 +38,7 @@ import type {
   PurchaseDetailResponse,
   PurchaseOrderDetailResponse,
   PurchaseOrderResponse,
+  PurchaseReceiptItemResponse,
   PurchaseResponse,
   RecipeResponse,
   RoleResponse,
@@ -941,9 +942,11 @@ export const cancelPurchaseOrder = (id: string): Promise<PurchaseOrderDetailResp
   apiRequest(`/purchase-orders/${id}/cancel`, { method: 'POST' })
 
 // --------------------------------------------------------------------------
-// Recepciones (12_MODULE_05_SPEC.md v1.2 §D, §H). Solo lectura acá —
-// necesarias para el cruce de progreso pedido/recibido de la orden (§M
-// punto 1); el alta y la devolución son del Bloque 3, todavía no existen.
+// Recepciones (12_MODULE_05_SPEC.md v1.2 §D, §H — Módulo 05 frontend
+// Bloque 3). `location_id`/`supplier_id` son SIEMPRE obligatorios en el
+// body de `POST /purchases`, incluso con `purchase_order_id` presente — el
+// backend solo valida que coincidan con los de la orden vinculada, nunca
+// los hereda solo (verificado contra el OpenAPI real, §M punto 3).
 // --------------------------------------------------------------------------
 
 export interface ListPurchasesParams extends ListParams {
@@ -961,3 +964,41 @@ export const listPurchases = (params?: ListPurchasesParams): Promise<Page<Purcha
  * ingrediente, no alcanza con el listado. */
 export const getPurchase = (id: string): Promise<PurchaseDetailResponse> =>
   apiRequest(`/purchases/${id}`)
+
+export interface PurchaseReceiptItemInputPayload {
+  ingredient_id: string
+  cantidad_recibida: string
+  costo_unitario_real: string
+}
+
+export interface CreatePurchasePayload {
+  location_id: string
+  supplier_id: string
+  fecha: string
+  purchase_order_id?: string | null
+  numero_documento?: string | null
+  items: PurchaseReceiptItemInputPayload[]
+}
+
+export const createPurchase = (payload: CreatePurchasePayload): Promise<PurchaseDetailResponse> =>
+  apiRequest('/purchases', { method: 'POST', body: payload })
+
+export interface ReturnReceiptItemPayload {
+  cantidad_devuelta: string
+  /** Texto libre, NO el catálogo de `cancellation_reasons` (§F.4 del
+   * backend, ya cerrado) — obligatorio. */
+  motivo: string
+}
+
+/** Devolución a proveedor (`purchases.return`, acción sensible, siempre
+ * auditada — §I del backend). Rechaza 422 si `cantidad_devuelta` excede
+ * `cantidad_recibida - cantidad_devuelta` ya acumulada. */
+export const returnReceiptItem = (
+  purchaseId: string,
+  receiptItemId: string,
+  payload: ReturnReceiptItemPayload,
+): Promise<PurchaseReceiptItemResponse> =>
+  apiRequest(`/purchases/${purchaseId}/receipt-items/${receiptItemId}/return`, {
+    method: 'POST',
+    body: payload,
+  })

@@ -38,7 +38,7 @@ function renderAt(path: string) {
           <Route path="/ordenes-compra" element={<p>Lista de órdenes de compra</p>} />
           <Route path="/ordenes-compra/nueva" element={<OrdenCompraFormPage />} />
           <Route path="/ordenes-compra/:orderId" element={<OrdenCompraFormPage />} />
-          <Route path="/recepciones" element={<RecepcionesStub />} />
+          <Route path="/recepciones/nueva" element={<RecepcionesStub />} />
         </Routes>
       </ToastProvider>
     </MemoryRouter>,

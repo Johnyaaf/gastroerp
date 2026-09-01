@@ -30,6 +30,8 @@ import { ProveedoresPage } from '@/pages/ProveedoresPage'
 import { OrdenesCompraPage } from '@/pages/OrdenesCompraPage'
 import { OrdenCompraFormPage } from '@/pages/OrdenCompraFormPage'
 import { RecepcionesPage } from '@/pages/RecepcionesPage'
+import { RecepcionFormPage } from '@/pages/RecepcionFormPage'
+import { RecepcionDetailPage } from '@/pages/RecepcionDetailPage'
 import { PosLayout } from '@/pages/pos/PosLayout'
 import { MesasPosPage } from '@/pages/pos/MesasPosPage'
 import { OrdenPosPage } from '@/pages/pos/OrdenPosPage'
@@ -258,16 +260,27 @@ export default function App() {
                 </PermissionRoute>
               }
             />
-            {/* Placeholder de ruta (13_FRONTEND_MODULE_05_SPEC.md §F.3,
-                Bloque 3 -- ver docstring de RecepcionesPage.tsx): solo
-                existe para que el botón "Recibir" de OrdenCompraFormPage
-                tenga a dónde navegar. Sin ítem de navegación propio
-                todavía -- se agrega cuando la pantalla real se construya. */}
             <Route
               path="recepciones"
               element={
                 <PermissionRoute permission="purchases.view">
                   <RecepcionesPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="recepciones/nueva"
+              element={
+                <PermissionRoute permission="purchases.manage">
+                  <RecepcionFormPage />
+                </PermissionRoute>
+              }
+            />
+            <Route
+              path="recepciones/:purchaseId"
+              element={
+                <PermissionRoute permission="purchases.view">
+                  <RecepcionDetailPage />
                 </PermissionRoute>
               }
             />
